@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="pt-BR" data-tema="interestelar">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#02040A">
+  <title>Gestão de Postagens</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='104 109 452 452'><g fill='%235C9DFF'><circle cx='330' cy='122' r='12.5'/><path fill-rule='evenodd' d='M330 210 a175 175 0 1 0 0.01 0 Z M330 233 a152 152 0 1 1 -0.01 0 Z'/><path d='M250 229.4 C 284 212, 323 202, 330 163 C 337 202, 376 212, 410 229.4 L 403.9 239.6 A163 163 0 0 0 256.1 239.6 Z'/></g></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@200;300;400;500&family=Manrope:wght@400;500;600;700&family=Cormorant+Garamond:wght@300;400;500;600&family=Space+Grotesk:wght@300;400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/base.css?v=20261215f">
+  <link rel="stylesheet" href="css/postagens.css?v=20261215f">
+</head>
+<body>
+  <!-- Céu de cada tema: o mesmo do sistema de projetos (cores em css/base.css, estrelas em js/cosmos.js) -->
+  <div id="cosmos" aria-hidden="true">
+    <div class="camada cena cena-interestelar" data-prof="0.1">
+      <i class="nebulosa-borda nb1"></i><i class="nebulosa-borda nb2"></i>
+      <div class="via-coluna"><i class="via-brilho"></i><i class="via-estrelas" data-via-estrelas></i><i class="via-poeira"></i></div>
+      <i class="horizonte-luz"></i><i class="chao"></i>
+    </div>
+    <div class="camada cena cena-interestelar" data-prof="0.18"><i class="nuvem-nebulosa"></i></div>
+    <div class="camada cena cena-interestelar" data-prof="0.32">
+      <i class="planeta-escuro p1"><i class="lua"></i></i><i class="planeta-escuro p2"></i><i class="planeta-escuro p3"></i>
+      <i class="clarao c1"></i><i class="clarao c2"></i><i class="clarao c3"></i>
+    </div>
+    <div class="camada cena cena-abissal" data-prof="0.18"><i class="superficie"></i><i class="feixe f1"></i><i class="feixe f2"></i><i class="feixe f3"></i><i class="feixe f4"></i><i class="abismo"></i></div>
+    <div class="camada cena cena-digital" data-prof="0.22"><i class="sol-digital"></i><i class="horizonte-digital"></i><div class="grade-chao"></div></div>
+    <div class="camada cena cena-maison" data-prof="0.08"><i class="guilloche"></i><i class="luz-vitrine"></i></div>
+    <div class="camada poeira" data-prof="0.55"></div>
+    <div class="vinheta"></div>
+    <div class="grao"></div>
+  </div>
+
+  <div class="app">
+    <nav class="dock" id="side" aria-label="Menu"></nav>
+    <div class="main">
+      <header class="top" id="top"></header>
+      <main class="view" id="view"></main>
+    </div>
+  </div>
+  <div id="modal-root"></div>
+  <div id="toast-root" class="toasts" aria-live="polite"></div>
+
+  <script src="js/cosmos.js?v=20261215f"></script>
+  <script src="js/icones.js?v=20261215f"></script>
+  <script src="js/dados.js?v=20261215f"></script>
+  <script src="js/config.js?v=20261215f"></script>
+  <script src="js/nuvem.js?v=20261215f"></script>
+  <script src="js/midias.js?v=20261215f"></script>
+  <script src="js/app.js?v=20261215f"></script>
+</body>
+</html>
