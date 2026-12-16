@@ -792,7 +792,7 @@
           <div class="panel-head"><div><h3>Clientes</h3><p class="sub">Cada cliente vê só os posts dele, sem os comentários internos e sem poder mudar nada.</p></div></div>
           ${linhas.length ? `<ul class="ac-lista">${linhas.map(linhaCliente).join('')}</ul>` : '<p class="sub-p">Nenhum post tem cliente ainda. Escolha o cliente na ficha do post e ele aparece aqui.</p>'}
           ${soltos ? `<p class="ac-aviso">${icon('alert', 15)}<span>${plural(soltos, 'post tem', 'posts têm')} um cliente escrito à mão que não está no sistema de projetos. Nenhum cliente vê esses posts até você escolher o cadastro na ficha.</span></p>` : ''}
-          ${outros.length ? `<div class="ac-outro"><label class="sel-pill">${icon('plus', 16)}<select data-act="ac-outro" aria-label="Liberar outro cliente"><option value="">Liberar outro cliente do sistema de projetos</option>${outros.map(c => `<option value="${esc(c.id)}">${esc(c.nome)}${c.empresas && c.empresas.length ? ` · ${esc(c.empresas.join(', '))}` : ''}</option>`).join('')}</select></label></div>` : ''}
+          ${outros.length ? `<div class="ac-outro"><label class="sel-pill">${icon('plus', 16)}<select data-act="ac-outro" aria-label="Liberar outro cliente"><option value="">Liberar outro cliente</option>${outros.map(c => `<option value="${esc(c.id)}">${esc(c.nome)}${c.empresas && c.empresas.length ? ` · ${esc(c.empresas.join(', '))}` : ''}</option>`).join('')}</select></label></div>` : ''}
         </section>
         <section class="panel">
           <div class="panel-head"><div><h3>Time</h3><p class="sub">Quem é da sua equipe e pode ver ou editar todos os posts.</p></div><button class="btn sm" data-act="ac-convidar">${icon('plus', 15)}Convidar</button></div>
