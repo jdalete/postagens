@@ -2,7 +2,13 @@
    Telas: #/mes/AAAA-MM · #/meses/AAAA · #/dia/AAAA-MM-DD · #/post/<id> · #/lista · #/ajustes */
 (() => {
   'use strict';
-  let DB = Banco.carregar();
+  // Quem entrou: dono (vê e edita tudo) · editar (time) · ver (time, só vê) · cliente (só vê os posts dele)
+  const PAPEL = window.Nuvem && Nuvem.ativo && Nuvem.sessao() ? Nuvem.papel() : 'dono';
+  const LEITURA = PAPEL === 'ver' || PAPEL === 'cliente', CLIENTE = PAPEL === 'cliente';
+  document.documentElement.dataset.papel = PAPEL;
+  document.documentElement.classList.toggle('leitura', LEITURA);
+  // Quem só vê não guarda nada neste navegador: tudo vem do banco a cada abertura.
+  let DB = LEITURA ? Banco.vazio() : Banco.carregar();
   const viewEl = document.getElementById('view'), sideEl = document.getElementById('side'), topEl = document.getElementById('top');
   const modalRoot = document.getElementById('modal-root'), toastRoot = document.getElementById('toast-root');
   const UI = { cliente: '', lista: { periodo: 'proximos', status: '', rede: '', tipo: '' }, ultimoMes: mesIso(hojeIso()) };
@@ -20,6 +26,7 @@
   }
 
   function salvar() {
+    if (LEITURA) return;
     try { localStorage.setItem(Banco.CHAVE, JSON.stringify(DB)); marcarSalvo(); }
     catch (e) { toast('Não foi possível salvar neste navegador. Exporte um backup em Ajustes.', 'alert'); }
     if (window.Nuvem && Nuvem.ativo) Nuvem.salvou();
@@ -57,6 +64,50 @@
   }
   function tocar(p) { p.atualizado = new Date().toISOString(); }
 
+  // Tema escolhido por quem só vê: fica neste aparelho (o dele não muda o do administrador).
+  function temaLocal(v) {
+    try { if (v) localStorage.setItem('gestao-postagens.tema', v); return localStorage.getItem('gestao-postagens.tema'); } catch (e) { return null; }
+  }
+  if (LEITURA && temaLocal()) DB.settings.tema = Cosmos.aplicar(temaLocal());
+
+  /* ---------------- Clientes do sistema de projetos ---------------- */
+  const CHAVE_CLIENTES = 'gestao-postagens.clientes';
+  let CLIENTES = (() => { try { return LEITURA ? [] : JSON.parse(localStorage.getItem(CHAVE_CLIENTES) || '[]'); } catch (e) { return []; } })();
+  const clienteDe = id => CLIENTES.find(c => c.id === id);
+  const semAcento = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  const editandoAlgo = () => viewEl.contains(document.activeElement) && (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || document.activeElement.isContentEditable);
+  async function carregarClientes() {
+    if (CLIENTE || !(window.Nuvem && Nuvem.ativo && Nuvem.sessao())) return;
+    try {
+      const lista = await Nuvem.chamar('post_clientes');
+      if (!Array.isArray(lista)) return;
+      CLIENTES = lista;
+      try { localStorage.setItem(CHAVE_CLIENTES, JSON.stringify(lista)); } catch (e) { /* sem espaço */ }
+      ligarClientesAntigos();
+      if (['post', 'acessos', 'dia'].includes(rota().nome) && !editandoAlgo() && !modalRoot.innerHTML) render();
+    } catch (e) { /* sem internet: fica a lista guardada */ }
+  }
+  // Posts com o nome do cliente digitado à mão: liga ao cadastro quando o nome bate (sem contar acentos e maiúsculas).
+  function ligarClientesAntigos() {
+    if (LEITURA || !CLIENTES.length) return;
+    let mudou = false;
+    DB.posts.forEach(p => {
+      if (p.clienteId) { const c = clienteDe(p.clienteId); if (c && c.nome !== p.cliente) { p.cliente = c.nome; mudou = true; } return; }
+      if (!p.cliente) return;
+      const c = CLIENTES.find(x => semAcento(x.nome) === semAcento(p.cliente));
+      if (c) { p.clienteId = c.id; p.cliente = c.nome; mudou = true; }
+    });
+    if (mudou) salvar();
+  }
+  // Seletor de cliente com os cadastros do sistema de projetos
+  function seletorCliente(p, attrs) {
+    const id = p ? p.clienteId : ((CLIENTES.find(c => c.nome === UI.cliente) || {}).id || '');
+    const texto = p ? p.cliente : '';
+    const atual = id && clienteDe(id);
+    const solto = !atual && texto ? `<option value="" data-solto="1" selected>${esc(texto)} (não está no sistema de projetos)</option>` : '';
+    return `<select ${attrs}>${solto}<option value=""${!atual && !texto ? ' selected' : ''}>Sem cliente</option>${CLIENTES.map(c => `<option value="${esc(c.id)}"${c.id === id ? ' selected' : ''}>${esc(c.nome)}${c.empresas && c.empresas.length ? ` · ${esc(c.empresas.join(', '))}` : ''}</option>`).join('')}</select>`;
+  }
+
   /* ---------------- Peças visuais ---------------- */
   const pillStatus = p => `<span class="pill st-${p.status}">${statusDe(p.status).nome}</span>${atrasado(p) ? '<span class="pill late">Atrasado</span>' : ''}`;
   const redeIc = (r, tam = 14, pub) => `<span class="rede-ic${pub ? ' pub' : ''}" style="--rc:${r.cor}" title="${esc(r.nome)}${pub ? ' · publicado' : ''}">${icon(r.icone, tam)}</span>`;
@@ -70,7 +121,7 @@
     if (nome === 'mes') return { nome: 'mes', id: /^\d{4}-\d{2}$/.test(id) ? id : UI.ultimoMes };
     if (nome === 'meses') return { nome: 'meses', id: /^\d{4}$/.test(id) ? id : UI.ultimoMes.slice(0, 4) };
     if (nome === 'dia') return { nome: 'dia', id: /^\d{4}-\d{2}-\d{2}$/.test(id) ? id : hojeIso() };
-    if (['post', 'lista', 'ajustes'].includes(nome)) return { nome, id };
+    if (['post', 'lista', 'ajustes', 'acessos'].includes(nome)) return { nome, id };
     return { nome: 'mes', id: UI.ultimoMes };
   }
 
@@ -93,7 +144,8 @@
       ['mes', `#/mes/${UI.ultimoMes}`, 'calendar', 'Calendário'],
       ['meses', `#/meses/${UI.ultimoMes.slice(0, 4)}`, 'grid', 'Meses'],
       ['dia', `#/dia/${hojeIso()}`, 'clock', 'Hoje'],
-      ['lista', '#/lista', 'list', 'Lista', atr],
+      ['lista', '#/lista', 'list', 'Lista', LEITURA ? 0 : atr],
+      ...(PAPEL === 'dono' && window.Nuvem && Nuvem.ativo ? [['acessos', '#/acessos', 'users', 'Acessos']] : []),
       ['ajustes', '#/ajustes', 'sliders', 'Ajustes'],
     ];
     const ativo = n => n === 'dia' ? r.nome === 'dia' && r.id === hojeIso() : n === 'mes' ? ['mes', 'post'].includes(r.nome) || (r.nome === 'dia' && r.id !== hojeIso()) : r.nome === n;
@@ -105,7 +157,7 @@
         <span class="dock-ind" aria-hidden="true"></span>
         ${nav.map(([n, href, ic, lbl, cont]) => `<a href="${href}" class="${ativo(n) ? 'active' : ''}" title="${lbl}"${ativo(n) ? ' aria-current="page"' : ''}>${icon(ic)}<span class="lbl">${lbl}</span>${cont ? `<span class="cont" title="${plural(cont, 'post atrasado', 'posts atrasados')}">${cont}</span>` : ''}</a>`).join('')}
       </div>
-      <button class="btn btn-primary btn-novo" data-act="novo-post" title="Novo post">${icon('plus', 18)}<span>Novo post</span></button>`;
+      ${LEITURA ? '' : `<button class="btn btn-primary btn-novo" data-act="novo-post" title="Novo post">${icon('plus', 18)}<span>Novo post</span></button>`}`;
     const ind = sideEl.querySelector('.dock-ind');
     if (de && ind) { ind.style.transition = 'none'; ind.style.transform = de.t; ind.style.width = de.w; ind.classList.add('visivel'); void ind.offsetWidth; ind.style.transition = ''; }
     moverIndicador();
@@ -136,6 +188,7 @@
       if (p) partes.push([maiuscula(nomeMes(mesIso(p.data))), `#/mes/${mesIso(p.data)}`], [dataLonga(p.data), `#/dia/${p.data}`], [p.titulo]);
     } else if (r.nome === 'lista') partes = [['Lista de posts']];
     else if (r.nome === 'ajustes') partes = [['Ajustes']];
+    else if (r.nome === 'acessos') partes = [['Ajustes', '#/ajustes'], ['Time e acessos']];
     document.getElementById('crumbs').innerHTML = partes.map(([t, h], i) => (i ? sep : '') + (h && i < partes.length - 1 ? `<a href="${h}">${esc(t)}</a>` : `<span class="${i === partes.length - 1 ? 'cur' : ''}">${esc(t)}</span>`)).join('');
   }
 
@@ -154,7 +207,7 @@
   /* ---------------- Cabeçalho das telas ---------------- */
   function filtroCliente() {
     const cs = clientes();
-    if (!cs.length) return '';
+    if (!cs.length || CLIENTE) return '';
     return `<label class="sel-pill" title="Filtrar por cliente">${icon('users', 16)}<select data-act="filtro-cliente" aria-label="Cliente"><option value="">Todos os clientes</option>${cs.map(c => `<option${c === UI.cliente ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>`;
   }
 
@@ -342,10 +395,27 @@
         </section>`}`;
   };
 
+  // Grade de mídias da ficha. Quem só vê não tem o botão de remover.
+  function midiaGrade(p, editar) {
+    return p.midias.length ? `<div class="midia-grade">${p.midias.map(m => `
+              <figure class="midia${m.grande ? ' so-aqui' : ''}" data-mid="${m.id}"${m.grande ? ' title="Passa de 50 MB: fica só no computador onde foi anexado"' : ''}>
+                <button class="midia-ver" data-act="ver-midia" data-mid="${m.id}" title="Abrir ${esc(m.nome)}">
+                  ${m.tipo === 'arquivo' ? `<span class="midia-arq">${icon('file', 28)}</span>` : '<img alt="" loading="lazy">'}
+                  ${m.tipo === 'video' ? `<span class="midia-play">${icon('play', 18)}</span>` : ''}
+                </button>
+                <figcaption><span title="${esc(m.nome)}">${esc(m.nome)}</span><small>${m.tipo === 'imagem' && m.w ? `${m.w}×${m.h} · ` : ''}${m.tipo === 'video' && m.duracao ? `${Math.round(m.duracao)}s · ` : ''}${tamanho(m.tamanho)}</small></figcaption>
+                <span class="midia-acoes">
+                  <button class="icon-btn sm" data-act="baixar-midia" data-mid="${m.id}" title="Baixar" aria-label="Baixar ${esc(m.nome)}">${icon('download', 15)}</button>
+                  ${editar ? `<button class="icon-btn sm danger" data-act="tirar-midia" data-mid="${m.id}" title="Remover" aria-label="Remover ${esc(m.nome)}">${icon('trash', 15)}</button>` : ''}
+                </span>
+              </figure>`).join('')}</div>` : '';
+  }
+
   /* ---------- Ficha do post ---------- */
   VIEWS.post = id => {
     const p = porId(id);
     if (!p) return `<section class="empty-state"><h3>Post não encontrado</h3><p>Ele pode ter sido excluído.</p><a class="btn" href="#/mes/${UI.ultimoMes}">Voltar ao calendário</a></section>`;
+    if (LEITURA) return postLeitura(p);
     const t = tipoDe(p.tipo), ob = objetivoDe(p.objetivo);
     const cs = clientes();
     const redesMostrar = [...new Set([...DB.settings.redes, ...p.redes])].map(redeDe).filter(Boolean).sort((x, y) => REDES.indexOf(x) - REDES.indexOf(y));
@@ -369,17 +439,17 @@
           <section class="panel">
             <div class="panel-head">
               <div><h3>Conteúdo</h3><p class="sub">${esc(t.dica)}</p></div>
-              <button class="btn sm" data-act="modelo" title="Coloca a estrutura de ${esc(t.nome)} no conteúdo">${icon('sparkle', 15)}Usar modelo</button>
+              <div class="panel-acoes"><button class="btn sm" data-act="modelo" title="Coloca a estrutura de ${esc(t.nome)} no conteúdo">${icon('sparkle', 15)}Usar modelo</button><button class="btn sm" data-act="copiar-campo" data-v="conteudo" title="Copia com a formatação, para colar no Notion">${icon('copy', 15)}Copiar</button></div>
             </div>
-            <textarea class="input campo-grande" data-campo="conteudo" rows="10" placeholder="${esc(t.dica)}">${esc(p.conteudo)}</textarea>
+            ${Editor.campo({ nome: 'conteudo', html: Editor.htmlDe(p.conteudoFmt, p.conteudo), placeholder: `${t.dica}. Cole do Notion ou use # para título, - para lista, [] para tarefa.`, classe: 'input campo-grande', rotulo: 'Conteúdo' })}
           </section>
 
           <section class="panel">
             <div class="panel-head">
               <div><h3>Legenda</h3><p class="sub">O texto que vai junto do post.</p></div>
-              <button class="btn sm" data-act="copiar-legenda">${icon('copy', 15)}Copiar</button>
+              <button class="btn sm" data-act="copiar-campo" data-v="legenda" title="Copia o texto para colar na rede social ou no Notion">${icon('copy', 15)}Copiar</button>
             </div>
-            <textarea class="input campo-grande" data-campo="legenda" rows="8" placeholder="Escreva a legenda, com a chamada para ação e as hashtags">${esc(p.legenda)}</textarea>
+            ${Editor.campo({ nome: 'legenda', html: Editor.htmlDe(p.legendaFmt, p.legenda), placeholder: 'Escreva a legenda, com a chamada para ação e as hashtags', classe: 'input campo-grande campo-legenda', rotulo: 'Legenda' })}
             <div class="legenda-info" id="legenda-info">${infoLegenda(p)}</div>
           </section>
 
@@ -392,18 +462,7 @@
               <input type="file" multiple hidden data-act="anexar">
               ${icon('upload', 22)}<span><b>Arraste os arquivos aqui</b> ou clique para escolher</span><small>Fotos, vídeos, PDFs, até 50 MB cada. O arquivo original fica guardado e abre em qualquer aparelho com o seu login.</small>
             </label>
-            ${p.midias.length ? `<div class="midia-grade">${p.midias.map(m => `
-              <figure class="midia${m.grande ? ' so-aqui' : ''}" data-mid="${m.id}"${m.grande ? ' title="Passa de 50 MB: fica só no computador onde foi anexado"' : ''}>
-                <button class="midia-ver" data-act="ver-midia" data-mid="${m.id}" title="Abrir ${esc(m.nome)}">
-                  ${m.tipo === 'arquivo' ? `<span class="midia-arq">${icon('file', 28)}</span>` : '<img alt="" loading="lazy">'}
-                  ${m.tipo === 'video' ? `<span class="midia-play">${icon('play', 18)}</span>` : ''}
-                </button>
-                <figcaption><span title="${esc(m.nome)}">${esc(m.nome)}</span><small>${m.tipo === 'imagem' && m.w ? `${m.w}×${m.h} · ` : ''}${m.tipo === 'video' && m.duracao ? `${Math.round(m.duracao)}s · ` : ''}${tamanho(m.tamanho)}</small></figcaption>
-                <span class="midia-acoes">
-                  <button class="icon-btn sm" data-act="baixar-midia" data-mid="${m.id}" title="Baixar" aria-label="Baixar ${esc(m.nome)}">${icon('download', 15)}</button>
-                  <button class="icon-btn sm danger" data-act="tirar-midia" data-mid="${m.id}" title="Remover" aria-label="Remover ${esc(m.nome)}">${icon('trash', 15)}</button>
-                </span>
-              </figure>`).join('')}</div>` : ''}
+            ${midiaGrade(p, true)}
           </section>
         </div>
 
@@ -425,8 +484,10 @@
               <select data-campo="objetivo"><option value="">Escolha o objetivo</option>${OBJETIVOS.map(o => `<option value="${o.id}"${o.id === p.objetivo ? ' selected' : ''}>${esc(o.nome)}</option>`).join('')}</select>
               <small class="ajuda" id="obj-desc">${ob ? esc(ob.desc) : 'Para que serve este post'}</small>
             </label>
-            <label class="field bloco"><span>Detalhe do objetivo</span><textarea data-campo="objetivoNota" rows="2" placeholder="Ex.: levar 20 pessoas para o WhatsApp">${esc(p.objetivoNota)}</textarea></label>
-            <label class="field bloco"><span>Cliente</span><input data-campo="cliente" value="${esc(p.cliente)}" list="lista-clientes" placeholder="Para qual cliente é este post"><datalist id="lista-clientes">${cs.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
+            <div class="field bloco"><span id="rot-objnota">Detalhe do objetivo</span>${Editor.campo({ nome: 'objetivoNota', html: Editor.htmlDe(p.objetivoNotaFmt, p.objetivoNota), placeholder: 'Ex.: levar 20 pessoas para o WhatsApp', classe: 'input campo-curto', rotulo: 'Detalhe do objetivo' })}</div>
+            ${CLIENTES.length ? `<label class="field bloco"><span>Cliente</span>${seletorCliente(p, 'data-campo="clienteId"')}
+              <small class="ajuda">${p.clienteId ? `${esc(p.cliente)} vê este post quando entra com o e-mail dele.${PAPEL === 'dono' ? ' <a class="mini-link" href="#/acessos">Ver acessos</a>' : ''}` : 'Os clientes vêm do sistema de projetos.'}</small></label>`
+              : `<label class="field bloco"><span>Cliente</span><input data-campo="cliente" value="${esc(p.cliente)}" list="lista-clientes" placeholder="Para qual cliente é este post"><datalist id="lista-clientes">${cs.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>`}
             <div class="lado-acoes">
               <button class="btn sm" data-act="duplicar">${icon('duplicate', 15)}Duplicar</button>
               <button class="btn sm btn-danger" data-act="excluir">${icon('trash', 15)}Excluir</button>
@@ -437,16 +498,64 @@
             <div class="panel-head"><h3>Comentários</h3><span class="sub">${p.comentarios.length || ''}</span></div>
             ${p.comentarios.length ? `<ul class="coment-lista">${p.comentarios.map(c => `
               <li><span class="avatar" style="background:${corPessoa(c.autor)}">${esc(iniciais(c.autor))}</span>
-                <div><p class="coment-topo"><b>${esc(c.autor)}</b><small>${quando(c.em)}</small><button class="icon-btn ghost sm" data-act="tirar-comentario" data-cid="${c.id}" title="Apagar comentário" aria-label="Apagar comentário">${icon('x', 14)}</button></p><p class="coment-texto">${esc(c.texto)}</p></div></li>`).join('')}</ul>` : '<p class="coment-vazio">Nenhum comentário ainda. Use para pedir ajustes, registrar a aprovação do cliente ou deixar recados para a equipe.</p>'}
+                <div><p class="coment-topo"><b>${esc(c.autor)}</b><small>${quando(c.em)}</small><button class="icon-btn ghost sm" data-act="tirar-comentario" data-cid="${c.id}" title="Apagar comentário" aria-label="Apagar comentário">${icon('x', 14)}</button></p><div class="coment-texto rt-ver">${Editor.htmlDe(c.fmt, c.texto)}</div></div></li>`).join('')}</ul>` : '<p class="coment-vazio">Nenhum comentário ainda. Use para pedir ajustes, registrar a aprovação do cliente ou deixar recados para a equipe.</p>'}
             <form class="coment-novo" data-act="comentar">
               ${DB.settings.autor ? '' : '<input class="input" name="autor" placeholder="Seu nome" required autocomplete="name">'}
-              <textarea class="input" name="texto" rows="2" placeholder="Escreva um comentário" required></textarea>
+              ${Editor.campo({ nome: 'comentario', placeholder: 'Escreva um comentário', classe: 'input campo-coment', rotulo: 'Comentário' })}
               <div class="coment-pe"><small>${DB.settings.autor ? `Comentando como <b>${esc(DB.settings.autor)}</b>` : 'O nome fica salvo para os próximos'}</small><button class="btn btn-primary sm">${icon('send', 14)}Comentar</button></div>
             </form>
           </section>
         </aside>
       </div>`;
   };
+
+  // Ficha de quem só vê (cliente ou time com acesso de leitura): sem campos de edição.
+  function postLeitura(p) {
+    const t = tipoDe(p.tipo), ob = objetivoDe(p.objetivo);
+    const conteudo = Editor.htmlDe(p.conteudoFmt, p.conteudo), legenda = Editor.htmlDe(p.legendaFmt, p.legenda);
+    const redes = p.redes.map(redeDe).filter(Boolean);
+    return `
+      <div class="post-barra">
+        <a class="btn btn-ghost sm" href="#/dia/${p.data}">${icon('back', 16)}${dataLonga(p.data)}</a>
+      </div>
+      <section class="post-topo">
+        <h1 class="titulo-ver">${esc(p.titulo)}</h1>
+        <div class="post-resumo">${tipoTag(p)}<span class="pc-hora">${icon('calendar', 14)}${dataCurta(p.data)}${p.hora ? ' · ' + p.hora : ''}</span>${pillStatus(p)}</div>
+      </section>
+      <div class="post-grade">
+        <div class="post-main">
+          <section class="panel">
+            <div class="panel-head"><div><h3>Conteúdo</h3><p class="sub">${esc(t.nome)}</p></div>${p.conteudo.trim() ? `<button class="btn sm" data-act="copiar-campo" data-v="conteudo">${icon('copy', 15)}Copiar</button>` : ''}</div>
+            ${p.conteudo.trim() ? `<div class="rt-ver campo-ver">${conteudo}</div>` : '<p class="vazio-ver">O conteúdo ainda não foi escrito.</p>'}
+          </section>
+          <section class="panel">
+            <div class="panel-head"><div><h3>Legenda</h3><p class="sub">O texto que vai junto do post.</p></div>${p.legenda.trim() ? `<button class="btn sm" data-act="copiar-campo" data-v="legenda">${icon('copy', 15)}Copiar</button>` : ''}</div>
+            ${p.legenda.trim() ? `<div class="rt-ver campo-ver">${legenda}</div>` : '<p class="vazio-ver">A legenda ainda não foi escrita.</p>'}
+          </section>
+          <section class="panel">
+            <div class="panel-head"><div><h3>Mídia</h3><p class="sub">${p.midias.length ? plural(p.midias.length, 'arquivo', 'arquivos') : 'Nenhum arquivo ainda.'}</p></div></div>
+            ${midiaGrade(p, false)}
+          </section>
+        </div>
+        <aside class="post-lado">
+          <section class="panel">
+            <div class="panel-head"><h3>Publicação</h3></div>
+            <dl class="ficha-ver">
+              <div><dt>Data</dt><dd>${dataLonga(p.data)}${p.hora ? ` às ${p.hora}` : ''}</dd></div>
+              <div><dt>Redes</dt><dd>${redes.length ? `<span class="pub-lista">${redes.map(r => `<span class="pub-linha" style="--rc:${r.cor}">${icon(r.icone, 15)}<span>${esc(r.nome)}</span>${p.publicadoEm[r.id] ? `<small>Publicado</small>` : '<small>Planejado</small>'}</span>`).join('')}</span>` : 'Ainda não definidas'}</dd></div>
+              ${ob ? `<div><dt>Objetivo</dt><dd>${esc(ob.nome)}<small>${esc(ob.desc)}</small></dd></div>` : ''}
+              ${!CLIENTE && p.cliente ? `<div><dt>Cliente</dt><dd>${esc(p.cliente)}</dd></div>` : ''}
+            </dl>
+          </section>
+          ${!CLIENTE && p.comentarios.length ? `<section class="panel comentarios">
+            <div class="panel-head"><h3>Comentários</h3><span class="sub">${p.comentarios.length}</span></div>
+            <ul class="coment-lista">${p.comentarios.map(c => `
+              <li><span class="avatar" style="background:${corPessoa(c.autor)}">${esc(iniciais(c.autor))}</span>
+                <div><p class="coment-topo"><b>${esc(c.autor)}</b><small>${quando(c.em)}</small></p><div class="coment-texto rt-ver">${Editor.htmlDe(c.fmt, c.texto)}</div></div></li>`).join('')}</ul>
+          </section>` : ''}
+        </aside>
+      </div>`;
+  }
 
   function infoLegenda(p) {
     const n = p.legenda.length;
@@ -493,7 +602,7 @@
      Arquivo acima de 50 MB fica só aqui e ganha um aviso no cartão. */
   let subindo = false;
   async function subirPendentes() {
-    if (subindo || !(window.Nuvem && Nuvem.ativo && Nuvem.sessao())) return;
+    if (subindo || LEITURA || !(window.Nuvem && Nuvem.ativo && Nuvem.sessao())) return;
     subindo = true;
     try {
       for (const p of DB.posts) for (const m of p.midias) {
@@ -553,7 +662,40 @@
   };
 
   /* ---------- Ajustes ---------- */
+  const PAPEIS = {
+    dono: 'Administrador: vê e edita todos os posts e libera os acessos.',
+    editar: 'Time: vê e edita todos os posts.',
+    ver: 'Time: vê todos os posts, sem editar.',
+    cliente: 'Você vê os posts preparados para você.',
+  };
+  function painelConta() {
+    if (!(window.Nuvem && Nuvem.sessao())) return '';
+    const s = Nuvem.sessao();
+    return `<section class="panel">
+      <div class="panel-head"><h3>Sua conta</h3>${LEITURA ? '' : `<span class="sub sub-ic">${icon('check', 13)}Salvando no banco</span>`}</div>
+      <p class="sub-p">Você entrou como <b>${esc(s.email)}</b>. ${PAPEIS[PAPEL] || ''}</p>
+      <div class="actions">${PAPEL === 'dono' ? `<a class="btn" href="#/acessos">${icon('users', 16)}Time e acessos</a>` : ''}<button class="btn" data-act="sair">${icon('logout', 16)}Sair</button></div>
+    </section>`;
+  }
+  function temasHtml() {
+    return `<div class="temas">${Cosmos.TEMAS.map(t => `
+            <button class="tema${DB.settings.tema === t.id ? ' on' : ''}" data-act="tema" data-v="${t.id}">
+              <span class="previa" style="background:${t.fundo}"><i style="background:${t.acento}"></i><b style="background:${t.acento};box-shadow:0 0 12px ${t.acento}"></b></span>
+              <strong>${esc(t.nome)}</strong><small>${esc(t.descricao)}</small>
+            </button>`).join('')}</div>`;
+  }
   VIEWS.ajustes = () => {
+    if (LEITURA) return `
+      <section class="page-head">
+        <div><p class="eyebrow">Calendário de posts</p><h1>Ajustes<span class="ponto">.</span></h1><p>Sua conta e a aparência.</p></div>
+      </section>
+      <div class="ajustes">
+        <section class="panel">
+          <div class="panel-head"><h3>Tema</h3><span class="sub">Vale só neste aparelho</span></div>
+          ${temasHtml()}
+        </section>
+        <div class="ajustes-col">${painelConta()}</div>
+      </div>`;
     const nEx = DB.posts.filter(p => p.exemplo).length;
     return `
       <section class="page-head">
@@ -562,11 +704,7 @@
       <div class="ajustes">
         <section class="panel">
           <div class="panel-head"><h3>Tema</h3><span class="sub">O mesmo do sistema de projetos</span></div>
-          <div class="temas">${Cosmos.TEMAS.map(t => `
-            <button class="tema${DB.settings.tema === t.id ? ' on' : ''}" data-act="tema" data-v="${t.id}">
-              <span class="previa" style="background:${t.fundo}"><i style="background:${t.acento}"></i><b style="background:${t.acento};box-shadow:0 0 12px ${t.acento}"></b></span>
-              <strong>${esc(t.nome)}</strong><small>${esc(t.descricao)}</small>
-            </button>`).join('')}</div>
+          ${temasHtml()}
         </section>
         <div class="ajustes-col">
           <section class="panel">
@@ -574,11 +712,7 @@
             <p class="sub-p">Elas aparecem para escolher nos posts e no controle do dia.</p>
             <div class="redes-escolha">${REDES.map(r => `<button class="rede-op${DB.settings.redes.includes(r.id) ? ' on' : ''}" style="--rc:${r.cor}" data-act="rede-ativa" data-v="${r.id}" aria-pressed="${DB.settings.redes.includes(r.id)}">${icon(r.icone, 15)}${esc(r.nome)}</button>`).join('')}</div>
           </section>
-          ${window.Nuvem && Nuvem.sessao() ? `<section class="panel">
-            <div class="panel-head"><h3>Sua conta</h3><span class="sub sub-ic">${icon('check', 13)}Salvando no banco</span></div>
-            <p class="sub-p">Você entrou como <b>${esc(Nuvem.sessao().email)}</b>. É o mesmo acesso do sistema de projetos.</p>
-            <div class="actions"><button class="btn" data-act="sair">${icon('logout', 16)}Sair</button></div>
-          </section>` : ''}
+          ${painelConta()}
           <section class="panel">
             <div class="panel-head"><h3>Seu nome</h3></div>
             <label class="field"><span>Aparece nos comentários</span><input class="input" data-act="autor" value="${esc(DB.settings.autor)}" placeholder="Seu nome"></label>
@@ -600,6 +734,153 @@
       </div>`;
   };
 
+  /* ---------- Time e acessos (só o administrador) ---------- */
+  let ACESSOS = null, carregandoAcessos = false;
+  const CHAVE_CODIGOS = 'gestao-postagens.codigos'; // códigos gerados aqui: só neste navegador, para reenviar o convite
+  const codigos = () => { try { return JSON.parse(localStorage.getItem(CHAVE_CODIGOS) || '{}'); } catch (e) { return {}; } };
+  function guardarCodigo(id, cod) { const c = codigos(); if (cod) c[id] = cod; else delete c[id]; try { localStorage.setItem(CHAVE_CODIGOS, JSON.stringify(c)); } catch (e) { /* sem espaço */ } }
+  const linkSistema = () => location.origin + location.pathname.replace(/[^/]*$/, '');
+  async function carregarAcessos() {
+    if (carregandoAcessos) return;
+    carregandoAcessos = true;
+    try { ACESSOS = await Nuvem.chamar('post_acessos_listar'); } catch (e) { ACESSOS = { erro: true }; }
+    carregandoAcessos = false;
+    if (rota().nome === 'acessos' && !modalRoot.innerHTML) render();
+  }
+  const ERROS_ACESSO = { email: 'Esse e-mail não parece certo.', dono: 'Esse é o e-mail do administrador.', email_em_uso: 'Esse e-mail já tem um acesso.', cliente: 'Escolha o cliente.', tipo: 'Tipo de acesso inválido.', nivel: 'Nível inválido.' };
+  function estadoAcesso(a) {
+    if (a.suspenso) return '<span class="pill ac-pausado">Pausado</span>';
+    if (a.bloqueado) return '<span class="pill late">Bloqueado 15 min</span>';
+    return a.ultimo_acesso ? `<span class="pill ac-ok" title="Último acesso">Entrou ${quando(a.ultimo_acesso)}</span>` : '<span class="pill">Ainda não entrou</span>';
+  }
+  const botoesAcesso = a => `
+    <button class="icon-btn sm" data-act="ac-convite" data-id="${a.id}" title="Copiar o convite" aria-label="Copiar o convite de ${esc(a.nome || a.email)}">${icon('send', 15)}</button>
+    <button class="icon-btn sm" data-act="ac-codigo" data-id="${a.id}" title="Gerar um código novo" aria-label="Gerar um código novo para ${esc(a.nome || a.email)}">${icon('key', 15)}</button>
+    <button class="icon-btn sm" data-act="ac-pausar" data-id="${a.id}" title="${a.suspenso ? 'Reativar o acesso' : 'Pausar o acesso'}" aria-label="${a.suspenso ? 'Reativar' : 'Pausar'} o acesso de ${esc(a.nome || a.email)}">${icon(a.suspenso ? 'eye' : 'lock', 15)}</button>
+    <button class="icon-btn sm danger" data-act="ac-remover" data-id="${a.id}" title="Remover o acesso" aria-label="Remover o acesso de ${esc(a.nome || a.email)}">${icon('trash', 15)}</button>`;
+
+  VIEWS.acessos = () => {
+    const topo = `<section class="page-head">
+        <div><p class="eyebrow">Sistema de postagens</p><h1>Time e acessos<span class="ponto">.</span></h1>
+        <p>Todos entram pelo mesmo link, <b>${esc(linkSistema().replace(/^https?:\/\//, ''))}</b>. Cada um vê só o que foi liberado.</p></div>
+      </section>`;
+    if (PAPEL !== 'dono' || !(window.Nuvem && Nuvem.ativo)) return `<section class="empty-state"><h3>Só o administrador vê esta página</h3><a class="btn" href="#/mes/${UI.ultimoMes}">Voltar ao calendário</a></section>`;
+    if (!ACESSOS) { carregarAcessos(); return `${topo}<section class="panel"><p class="sub-p ac-carregando">Carregando os acessos…</p></section>`; }
+    if (ACESSOS.erro) return `${topo}<section class="panel"><p class="sub-p">Não foi possível carregar os acessos agora.</p><div class="actions"><button class="btn" data-act="ac-recarregar">Tentar de novo</button></div></section>`;
+    const lista = ACESSOS.acessos || [];
+    const porCliente = new Map(lista.filter(a => a.tipo === 'cliente').map(a => [a.cliente_id, a]));
+    const time = lista.filter(a => a.tipo === 'time');
+    const nPosts = id => DB.posts.filter(p => p.clienteId === id).length;
+    const ids = new Set([...DB.posts.map(p => p.clienteId).filter(Boolean), ...porCliente.keys()]);
+    const linhas = [...ids].map(id => {
+      const a = porCliente.get(id), c = clienteDe(id) || { id, nome: (a && a.nome) || 'Cliente', email: '', empresas: [] };
+      return { c, a };
+    }).sort((x, y) => x.c.nome.localeCompare(y.c.nome));
+    const outros = CLIENTES.filter(c => !ids.has(c.id));
+    const soltos = DB.posts.filter(p => !p.clienteId && p.cliente).length;
+    const linhaCliente = ({ c, a }) => `
+      <li class="ac-linha">
+        <span class="avatar" style="background:${esc(c.cor || corPessoa(c.nome))}">${esc(iniciais(c.nome))}</span>
+        <div class="ac-info"><b>${esc(c.nome)}</b><small>${c.empresas && c.empresas.length ? `${esc(c.empresas.join(', '))} · ` : ''}${plural(nPosts(c.id), 'post', 'posts')}</small><small class="ac-email">${esc((a && a.email) || c.email || 'Sem e-mail no cadastro')}</small></div>
+        <div class="ac-estado">${a ? estadoAcesso(a) : ''}</div>
+        <div class="ac-acoes">${a ? botoesAcesso(a) : `<button class="btn sm btn-primary" data-act="ac-liberar" data-cliente="${esc(c.id)}">${icon('key', 15)}Liberar acesso</button>`}</div>
+      </li>`;
+    const conta = Nuvem.sessao();
+    return `${topo}
+      <div class="acessos">
+        <section class="panel">
+          <div class="panel-head"><div><h3>Clientes</h3><p class="sub">Cada cliente vê só os posts dele, sem os comentários internos e sem poder mudar nada.</p></div></div>
+          ${linhas.length ? `<ul class="ac-lista">${linhas.map(linhaCliente).join('')}</ul>` : '<p class="sub-p">Nenhum post tem cliente ainda. Escolha o cliente na ficha do post e ele aparece aqui.</p>'}
+          ${soltos ? `<p class="ac-aviso">${icon('alert', 15)}<span>${plural(soltos, 'post tem', 'posts têm')} um cliente escrito à mão que não está no sistema de projetos. Nenhum cliente vê esses posts até você escolher o cadastro na ficha.</span></p>` : ''}
+          ${outros.length ? `<div class="ac-outro"><label class="sel-pill">${icon('plus', 16)}<select data-act="ac-outro" aria-label="Liberar outro cliente"><option value="">Liberar outro cliente do sistema de projetos</option>${outros.map(c => `<option value="${esc(c.id)}">${esc(c.nome)}${c.empresas && c.empresas.length ? ` · ${esc(c.empresas.join(', '))}` : ''}</option>`).join('')}</select></label></div>` : ''}
+        </section>
+        <section class="panel">
+          <div class="panel-head"><div><h3>Time</h3><p class="sub">Quem é da sua equipe e pode ver ou editar todos os posts.</p></div><button class="btn sm" data-act="ac-convidar">${icon('plus', 15)}Convidar</button></div>
+          <ul class="ac-lista">
+            <li class="ac-linha">
+              <span class="avatar" style="background:${corPessoa(conta.email)}">${esc(iniciais(conta.email))}</span>
+              <div class="ac-info"><b>Você</b><small>Administrador: vê e edita tudo e libera os acessos</small><small class="ac-email">${esc(ACESSOS.dono || conta.email)}</small></div>
+              <div class="ac-estado"><span class="pill ac-adm">Administrador</span></div>
+              <div class="ac-acoes"></div>
+            </li>
+            ${time.map(a => `
+            <li class="ac-linha">
+              <span class="avatar" style="background:${corPessoa(a.nome || a.email)}">${esc(iniciais(a.nome || a.email))}</span>
+              <div class="ac-info"><b>${esc(a.nome || a.email)}</b><label class="ac-nivel"><select data-act="ac-nivel" data-id="${a.id}" aria-label="O que ${esc(a.nome || a.email)} pode fazer"><option value="ver"${a.pode === 'ver' ? ' selected' : ''}>Vê todos os posts</option><option value="editar"${a.pode === 'editar' ? ' selected' : ''}>Vê e edita todos os posts</option></select></label><small class="ac-email">${esc(a.email)}</small></div>
+              <div class="ac-estado">${estadoAcesso(a)}</div>
+              <div class="ac-acoes">${botoesAcesso(a)}</div>
+            </li>`).join('')}
+          </ul>
+          ${time.length ? '' : '<p class="sub-p ac-dica">Ninguém do time ainda. Use "Convidar" para liberar alguém.</p>'}
+        </section>
+      </div>`;
+  };
+
+  // Janela do convite: o código aparece uma vez; fica guardado só neste navegador para reenviar.
+  function modalConvite(a, codigo) {
+    const primeiro = (a.nome || '').trim().split(/\s+/)[0];
+    const msg = `Olá${primeiro ? `, ${primeiro}` : ''}! ${a.tipo === 'cliente' ? 'Este é o calendário dos seus posts' : 'Este é o nosso calendário de posts'}: ${linkSistema()}\n\nPara entrar, use o e-mail ${a.email} e o código ${codigo}.`;
+    abrirModal(`<h2>Convite pronto<span class="ponto">.</span></h2>
+      <p class="msub">Envie esta mensagem para ${esc(a.nome || a.email)}. O código só funciona com este e-mail.</p>
+      <div class="mcorpo">
+        <div class="convite-codigo"><small>Código de acesso</small><b>${esc(codigo)}</b></div>
+        <textarea class="input convite-texto" rows="5" readonly aria-label="Mensagem do convite">${esc(msg)}</textarea>
+      </div>
+      <div class="mfoot"><button class="btn btn-ghost" data-act="fechar-modal">Fechar</button><button class="btn btn-primary" id="copiar-convite">${icon('copy', 16)}Copiar mensagem</button></div>`,
+    m => m.querySelector('#copiar-convite').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(msg); toast('Mensagem copiada'); }
+      catch (e) { const t = m.querySelector('textarea'); t.select(); document.execCommand('copy'); toast('Mensagem copiada'); }
+    }));
+  }
+
+  async function salvarAcesso(dados, novoCodigo) {
+    const r = await Nuvem.chamar('post_acesso_salvar', {
+      p_id: dados.id || null, p_email: dados.email, p_nome: dados.nome || '', p_tipo: dados.tipo,
+      p_cliente_id: dados.cliente_id || null, p_pode: dados.pode || 'ver', p_novo_codigo: !!novoCodigo,
+    });
+    if (r && r.codigo) guardarCodigo(r.id, r.codigo);
+    return r;
+  }
+
+  // Liberar um cliente ou convidar alguém do time
+  function modalAcesso(tipo, cliente) {
+    const c = cliente || {};
+    abrirModal(`<h2>${tipo === 'cliente' ? `Liberar ${esc(c.nome)}` : 'Convidar para o time'}<span class="ponto">.</span></h2>
+      <p class="msub">${tipo === 'cliente' ? 'O cliente entra com este e-mail e um código e vê só os posts ligados a ele.' : 'A pessoa entra com este e-mail e um código.'}</p>
+      <form id="form-acesso">
+        <div class="mcorpo">
+          ${tipo === 'time' ? '<label class="field"><span>Nome</span><input name="nome" required maxlength="120" placeholder="Nome da pessoa" autofocus></label>' : ''}
+          <label class="field"><span>E-mail</span><input type="email" name="email" required value="${esc(c.email || '')}" placeholder="email@exemplo.com"${tipo === 'cliente' ? ' autofocus' : ''}>
+            ${tipo === 'cliente' ? `<small class="ajuda">${c.email ? 'Veio do cadastro do sistema de projetos.' : 'O cadastro não tem e-mail: escreva o e-mail que o cliente vai usar.'}</small>` : ''}</label>
+          ${tipo === 'time' ? '<label class="field"><span>Pode</span><select name="pode"><option value="ver">Ver todos os posts</option><option value="editar">Ver e editar todos os posts</option></select></label>' : ''}
+          <p class="acesso-erro" id="ac-erro" role="alert"></p>
+        </div>
+        <div class="mfoot"><button type="button" class="btn btn-ghost" data-act="fechar-modal">Cancelar</button><button class="btn btn-primary">${icon('key', 16)}${tipo === 'cliente' ? 'Liberar e gerar código' : 'Convidar e gerar código'}</button></div>
+      </form>`, m => {
+      m.querySelector('#form-acesso').addEventListener('submit', async e => {
+        e.preventDefault();
+        const fd = new FormData(e.target), bt = e.target.querySelector('.btn-primary'), erro = m.querySelector('#ac-erro');
+        const dados = { tipo, email: (fd.get('email') || '').trim(), nome: tipo === 'cliente' ? c.nome : (fd.get('nome') || '').trim(), cliente_id: c.id, pode: fd.get('pode') || 'ver' };
+        bt.disabled = true;
+        try {
+          const r = await salvarAcesso(dados, true);
+          if (!r || r.erro) { erro.textContent = ERROS_ACESSO[r && r.erro] || 'Não foi possível salvar.'; bt.disabled = false; return; }
+          ACESSOS = null; carregarAcessos();
+          modalConvite(dados, r.codigo);
+        } catch (err) { erro.textContent = 'Não foi possível agora. Confira a internet.'; bt.disabled = false; }
+      });
+    });
+  }
+  const acessoPorId = id => ((ACESSOS && ACESSOS.acessos) || []).find(a => a.id === id);
+  async function novoCodigo(a) {
+    try {
+      const r = await salvarAcesso(a, true);
+      if (!r || r.erro) { toast(ERROS_ACESSO[r && r.erro] || 'Não foi possível gerar o código', 'alert'); return; }
+      ACESSOS = null; carregarAcessos();
+      modalConvite(a, r.codigo);
+    } catch (e) { toast('Não foi possível agora. Confira a internet.', 'alert'); }
+  }
+
   /* ================= JANELAS ================= */
   function abrirModal(html, aoAbrir) {
     modalRoot.innerHTML = `<div class="scrim" data-act="fechar-modal"></div><div class="modal" role="dialog" aria-modal="true">${html}</div>`;
@@ -607,7 +888,7 @@
     if (primeiro) setTimeout(() => primeiro.focus(), 30);
     if (aoAbrir) aoAbrir(modalRoot.querySelector('.modal'));
   }
-  const fecharModal = () => { modalRoot.innerHTML = ''; };
+  const fecharModal = () => { modalRoot.innerHTML = ''; visor = null; };
   function confirmar(titulo, texto, rotulo, acao) {
     abrirModal(`<h2>${esc(titulo)}</h2><p class="msub">${esc(texto)}</p>
       <div class="mfoot"><button class="btn btn-ghost" data-act="fechar-modal">Cancelar</button><button class="btn btn-danger" id="confirmar-sim">${esc(rotulo)}</button></div>`,
@@ -631,7 +912,8 @@
           <div class="field"><span>Redes sociais</span>
             <div class="redes-escolha">${ativas.map((r, i) => `<label class="rede-op chk" style="--rc:${r.cor}"><input type="checkbox" name="redes" value="${r.id}"${i === 0 ? ' checked' : ''}>${icon(r.icone, 15)}${esc(nomeRede(r))}</label>`).join('')}</div>
           </div>
-          ${clientes().length || UI.cliente ? `<label class="field"><span>Cliente</span><input name="cliente" list="lista-clientes-novo" value="${esc(UI.cliente)}" placeholder="Para qual cliente"><datalist id="lista-clientes-novo">${clientes().map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>` : ''}
+          ${CLIENTES.length ? `<label class="field"><span>Cliente</span>${seletorCliente(null, 'name="clienteId"')}</label>`
+            : clientes().length || UI.cliente ? `<label class="field"><span>Cliente</span><input name="cliente" list="lista-clientes-novo" value="${esc(UI.cliente)}" placeholder="Para qual cliente"><datalist id="lista-clientes-novo">${clientes().map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>` : ''}
         </div>
         <div class="mfoot"><button type="button" class="btn btn-ghost" data-act="fechar-modal">Cancelar</button><button class="btn btn-primary">${icon('plus', 16)}Criar post</button></div>
       </form>`, m => {
@@ -640,7 +922,9 @@
         const fd = new FormData(e.target);
         const p = Banco.normalizarPost({
           id: Banco.uid(), titulo: fd.get('titulo').trim() || 'Post sem título', data: fd.get('data'), hora: fd.get('hora'),
-          tipo: fd.get('tipo'), objetivo: fd.get('objetivo'), redes: fd.getAll('redes'), cliente: (fd.get('cliente') || '').trim(),
+          tipo: fd.get('tipo'), objetivo: fd.get('objetivo'), redes: fd.getAll('redes'),
+          clienteId: clienteDe(fd.get('clienteId')) ? fd.get('clienteId') : '',
+          cliente: clienteDe(fd.get('clienteId')) ? clienteDe(fd.get('clienteId')).nome : (fd.get('cliente') || '').trim(),
         });
         DB.posts.push(p); salvar(); fecharModal();
         location.hash = `#/post/${p.id}`;
@@ -649,17 +933,58 @@
     });
   }
 
-  async function verMidia(p, mid) {
-    const m = p.midias.find(x => x.id === mid);
-    if (!m) return;
-    const u = await Midias.url(mid);
-    if (!u) { toast('Não foi possível abrir este arquivo agora', 'alert'); return; }
-    if (m.tipo === 'arquivo') { window.open(u, '_blank'); return; }
+  // Visor das mídias em carrossel: setas, teclas ← →, arrastar o dedo e miniaturas embaixo.
+  let visor = null; // { pid, i, vez }
+  function verMidia(p, mid) {
+    const i = p.midias.findIndex(x => x.id === mid);
+    if (i < 0) return;
+    const varias = p.midias.length > 1;
+    visor = { pid: p.id, i, vez: 0 };
     modalRoot.innerHTML = `<div class="scrim" data-act="fechar-modal"></div>
-      <div class="visor" role="dialog" aria-modal="true" aria-label="${esc(m.nome)}">
-        <div class="visor-topo"><span>${esc(m.nome)}</span><button class="icon-btn sm" data-act="baixar-midia" data-mid="${m.id}" title="Baixar" aria-label="Baixar ${esc(m.nome)}">${icon('download', 15)}</button><button class="icon-btn sm" data-act="fechar-modal" title="Fechar" aria-label="Fechar">${icon('x', 15)}</button></div>
-        ${m.tipo === 'video' ? `<video src="${u}" controls autoplay playsinline></video>` : `<img src="${u}" alt="${esc(m.nome)}">`}
+      <div class="visor" role="dialog" aria-modal="true" aria-roledescription="carrossel" aria-label="Mídias do post">
+        <div class="visor-topo"><span class="visor-nome"></span><small class="visor-cont"></small><button class="icon-btn sm" data-act="baixar-midia" title="Baixar" aria-label="Baixar">${icon('download', 15)}</button><button class="icon-btn sm" data-act="fechar-modal" title="Fechar" aria-label="Fechar">${icon('x', 15)}</button></div>
+        <div class="visor-palco${varias ? '' : ' uma'}">
+          ${varias ? `<button class="icon-btn visor-seta ant" data-act="midia-passo" data-v="-1" title="Anterior (←)" aria-label="Mídia anterior">${icon('left', 20)}</button>` : ''}
+          <div class="visor-item" aria-live="polite"></div>
+          ${varias ? `<button class="icon-btn visor-seta prox" data-act="midia-passo" data-v="1" title="Próxima (→)" aria-label="Próxima mídia">${icon('right', 20)}</button>` : ''}
+        </div>
+        ${varias ? `<div class="visor-minis">${p.midias.map((m, k) => `<button class="visor-mini" data-act="midia-ir" data-v="${k}" aria-label="Ver ${esc(m.nome)}">${m.tipo === 'arquivo' ? icon('file', 20) : '<img alt="" loading="lazy">'}${m.tipo === 'video' ? `<span class="midia-play">${icon('play', 12)}</span>` : ''}</button>`).join('')}</div>` : ''}
       </div>`;
+    modalRoot.querySelectorAll('.visor-mini').forEach(async (b, k) => {
+      const img = b.querySelector('img'), m = p.midias[k];
+      if (img && m) { const u = await Midias.url(m.id, true); if (u) img.src = u; }
+    });
+    // arrastar para o lado troca de mídia (celular)
+    const palco = modalRoot.querySelector('.visor-item');
+    let x0 = null;
+    palco.addEventListener('pointerdown', e => { x0 = e.clientX; });
+    palco.addEventListener('pointerup', e => { if (x0 != null && Math.abs(e.clientX - x0) > 50) passoMidia(e.clientX < x0 ? 1 : -1); x0 = null; });
+    mostrarMidia();
+  }
+  function passoMidia(d) {
+    const p = visor && porId(visor.pid);
+    if (!p || p.midias.length < 2) return;
+    visor.i = (visor.i + d + p.midias.length) % p.midias.length;
+    mostrarMidia();
+  }
+  async function mostrarMidia() {
+    const p = visor && porId(visor.pid), caixa = modalRoot.querySelector('.visor-item');
+    if (!p || !caixa) return;
+    const m = p.midias[visor.i];
+    if (!m) { fecharModal(); return; }
+    const vez = ++visor.vez;
+    modalRoot.querySelector('.visor-nome').textContent = m.nome;
+    modalRoot.querySelector('.visor-cont').textContent = p.midias.length > 1 ? `${visor.i + 1} de ${p.midias.length}` : '';
+    const bx = modalRoot.querySelector('[data-act="baixar-midia"]'); bx.dataset.mid = m.id; bx.setAttribute('aria-label', `Baixar ${m.nome}`);
+    modalRoot.querySelectorAll('.visor-mini').forEach((b, k) => { b.classList.toggle('on', k === visor.i); b.setAttribute('aria-current', k === visor.i); });
+    const mini = modalRoot.querySelector('.visor-mini.on'); if (mini) mini.scrollIntoView({ block: 'nearest', inline: 'center' });
+    caixa.innerHTML = '<span class="visor-carregando"></span>';
+    const u = await Midias.url(m.id);
+    if (!visor || vez !== visor.vez) return; // já trocou de mídia
+    if (!u) { caixa.innerHTML = `<div class="visor-arq">${icon('alert', 28)}<b>Não foi possível abrir agora</b><small>${esc(m.nome)}</small></div>`; return; }
+    caixa.innerHTML = m.tipo === 'video' ? `<video src="${u}" controls autoplay playsinline></video>`
+      : m.tipo === 'arquivo' ? `<div class="visor-arq">${icon('file', 32)}<b>${esc(m.nome)}</b><small>${tamanho(m.tamanho)}</small><a class="btn btn-primary sm" href="${u}" target="_blank" rel="noopener">${icon('external', 15)}Abrir arquivo</a></div>`
+      : `<img src="${u}" alt="${esc(m.nome)}" draggable="false">`;
   }
 
   /* ================= AÇÕES ================= */
@@ -667,6 +992,7 @@
     const el = e.target.closest('[data-act]');
     if (!el || el.tagName === 'FORM' || el.tagName === 'SELECT' || (el.tagName === 'INPUT' && el.type !== 'checkbox')) return;
     const act = el.dataset.act, r = rota(), p = r.nome === 'post' ? porId(r.id) : null;
+    if (LEITURA && !['fechar-modal', 'ver-midia', 'baixar-midia', 'midia-passo', 'midia-ir', 'copiar-campo', 'tema', 'sair'].includes(act)) return;
     if (act === 'anexar' || act === 'importar') return;
     if (act === 'publicado') return; // tratado no change
     switch (act) {
@@ -689,13 +1015,27 @@
       } break;
       case 'tipo': if (p) { p.tipo = el.dataset.v; tocar(p); salvar(); render(); } break;
       case 'modelo': if (p) {
-        const t = tipoDe(p.tipo), campo = viewEl.querySelector('[data-campo="conteudo"]');
-        const aplicar = () => { p.conteudo = p.conteudo.trim() ? `${p.conteudo.trimEnd()}\n\n${t.modelo}` : t.modelo; tocar(p); salvar(); campo.value = p.conteudo; campo.focus(); };
-        aplicar();
+        const t = tipoDe(p.tipo), ed = viewEl.querySelector('[data-rt="conteudo"]');
+        // cada rótulo do modelo ("GANCHO (0-3s):") vira um título pequeno com uma linha em branco embaixo para escrever
+        const modelo = t.modelo.split('\n').filter(l => l.trim()).map(l => /:$/.test(l.trim()) ? `<h3>${esc(l.trim())}</h3><p><br></p>` : `<p>${esc(l.trim())}</p><p><br></p>`).join('');
+        ed.innerHTML = (p.conteudo.trim() ? Editor.htmlDe(p.conteudoFmt, p.conteudo) + '<p><br></p>' : '') + modelo;
+        guardarEditor(ed); salvar();
+        ed.focus();
+        const alvo = ed.querySelector('h3 + p') || ed.lastElementChild;
+        if (alvo) { const r = document.createRange(); r.selectNodeContents(alvo); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
       } break;
-      case 'copiar-legenda': if (p) {
-        try { await navigator.clipboard.writeText(p.legenda); toast('Legenda copiada'); }
-        catch (err) { const c = viewEl.querySelector('[data-campo="legenda"]'); c.select(); document.execCommand('copy'); toast('Legenda copiada'); }
+      case 'copiar-campo': if (p) {
+        const c = el.dataset.v, texto = p[c] || '', html = Editor.htmlDe(p[c + 'Fmt'], texto);
+        if (!texto.trim()) { toast(c === 'legenda' ? 'A legenda está vazia' : 'O conteúdo está vazio', 'alert'); break; }
+        const nome = c === 'legenda' ? 'Legenda copiada' : 'Conteúdo copiado';
+        try {
+          // texto puro para a rede social; HTML para o Notion e o Google Docs manterem a formatação
+          await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([texto], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })]);
+          toast(nome);
+        } catch (err) {
+          try { await navigator.clipboard.writeText(texto); toast(nome); }
+          catch (err2) { toast('Não foi possível copiar. Selecione o texto e use ⌘C.', 'alert'); }
+        }
       } break;
       case 'rede': if (p) {
         const v = el.dataset.v;
@@ -703,6 +1043,8 @@
         ajustarStatus(p); tocar(p); salvar(); render();
       } break;
       case 'ver-midia': if (p) verMidia(p, el.dataset.mid); break;
+      case 'midia-passo': passoMidia(+el.dataset.v); break;
+      case 'midia-ir': if (visor) { visor.i = +el.dataset.v; mostrarMidia(); } break;
       case 'baixar-midia': if (p) {
         const m = p.midias.find(x => x.id === el.dataset.mid);
         if (!m) break;
@@ -738,7 +1080,41 @@
           location.hash = `#/dia/${p.data}`; toast('Post excluído');
         });
       } break;
-      case 'tema': DB.settings.tema = Cosmos.aplicar(el.dataset.v); salvar(); render(); break;
+      case 'ac-recarregar': ACESSOS = null; render(); break;
+      case 'ac-liberar': { const c = clienteDe(el.dataset.cliente); if (c) modalAcesso('cliente', c); break; }
+      case 'ac-convidar': modalAcesso('time'); break;
+      case 'ac-convite': {
+        const a = acessoPorId(el.dataset.id), cod = a && codigos()[a.id];
+        if (!a) break;
+        if (cod) modalConvite(a, cod);
+        else confirmar('Gerar um código novo?', `O código deste acesso foi criado em outro aparelho. Um código novo substitui o anterior, e ${a.nome || a.email} vai precisar entrar de novo.`, 'Gerar código novo', () => novoCodigo(a));
+        break;
+      }
+      case 'ac-codigo': {
+        const a = acessoPorId(el.dataset.id);
+        if (a) confirmar('Gerar um código novo?', `O código atual de ${a.nome || a.email} deixa de valer e quem estiver dentro precisa entrar de novo.`, 'Gerar código novo', () => novoCodigo(a));
+        break;
+      }
+      case 'ac-pausar': {
+        const a = acessoPorId(el.dataset.id);
+        if (!a) break;
+        const fazer = async () => {
+          try { await Nuvem.chamar('post_acesso_suspender', { p_id: a.id, p_suspenso: !a.suspenso }); a.suspenso = !a.suspenso; render(); toast(a.suspenso ? 'Acesso pausado' : 'Acesso reativado'); }
+          catch (e) { toast('Não foi possível agora. Confira a internet.', 'alert'); }
+        };
+        if (a.suspenso) fazer();
+        else confirmar('Pausar este acesso?', `${a.nome || a.email} sai do sistema e não consegue entrar até você reativar. O código continua o mesmo.`, 'Pausar', fazer);
+        break;
+      }
+      case 'ac-remover': {
+        const a = acessoPorId(el.dataset.id);
+        if (a) confirmar('Remover este acesso?', `${a.nome || a.email} sai do sistema e o código deixa de valer. Os posts não mudam.`, 'Remover', async () => {
+          try { await Nuvem.chamar('post_acesso_remover', { p_id: a.id }); guardarCodigo(a.id, null); ACESSOS.acessos = ACESSOS.acessos.filter(x => x.id !== a.id); render(); toast('Acesso removido'); }
+          catch (e) { toast('Não foi possível agora. Confira a internet.', 'alert'); }
+        });
+        break;
+      }
+      case 'tema': DB.settings.tema = Cosmos.aplicar(el.dataset.v); if (LEITURA) temaLocal(DB.settings.tema); salvar(); render(); break;
       case 'rede-ativa': {
         const v = el.dataset.v, s = DB.settings;
         s.redes = s.redes.includes(v) ? s.redes.filter(x => x !== v) : REDES.map(x => x.id).filter(x => x === v || s.redes.includes(x));
@@ -752,7 +1128,7 @@
       case 'sair': confirmar('Sair do sistema?', 'Para entrar de novo, use o seu e-mail e senha. Os posts continuam salvos no banco.', 'Sair', async () => {
         const ok = await Nuvem.sair();
         if (!ok) toast('Uma alteração ainda não tinha subido. Ela fica neste navegador até você entrar de novo.', 'alert');
-        telaAcesso();
+        setTimeout(() => location.reload(), ok ? 0 : 1800);
       }); break;
       case 'limpar-exemplos':
         confirmar('Apagar os posts de exemplo?', 'Os posts que você criou continuam.', 'Apagar exemplos', () => {
@@ -766,7 +1142,7 @@
   viewEl.addEventListener('input', e => {
     const campo = e.target.dataset.campo;
     if (e.target.dataset.act === 'autor') { DB.settings.autor = e.target.value.trim(); salvarLogo(); return; }
-    if (!campo || ['data', 'hora', 'objetivo'].includes(campo)) return;
+    if (!campo || ['data', 'hora', 'objetivo', 'clienteId'].includes(campo) || LEITURA) return;
     const p = porId(rota().id);
     if (!p) return;
     p[campo] = e.target.value; tocar(p); salvarLogo();
@@ -779,6 +1155,16 @@
     if (t.dataset.act === 'filtro-cliente') { UI.cliente = t.value; render(); return; }
     if (t.dataset.act === 'filtro-lista') { UI.lista[t.dataset.campo] = t.value; render(); return; }
     if (t.dataset.act === 'importar') { importar(t.files[0]); t.value = ''; return; }
+    if (t.dataset.act === 'ac-outro') { const c = clienteDe(t.value); t.value = ''; if (c) modalAcesso('cliente', c); return; }
+    if (t.dataset.act === 'ac-nivel') {
+      const a = acessoPorId(t.dataset.id);
+      if (!a) return;
+      salvarAcesso({ ...a, pode: t.value }, false).then(r => {
+        if (!r || r.erro) { toast('Não foi possível mudar agora', 'alert'); t.value = a.pode; return; }
+        a.pode = t.value; toast(t.value === 'editar' ? `${a.nome || a.email} agora vê e edita` : `${a.nome || a.email} agora só vê`);
+      }).catch(() => { toast('Não foi possível agora. Confira a internet.', 'alert'); t.value = a.pode; });
+      return;
+    }
     const p = r.nome === 'post' ? porId(r.id) : null;
     if (!p) return;
     if (t.dataset.act === 'publicado') {
@@ -789,21 +1175,41 @@
     if (campo === 'data' && !t.value) { t.value = p.data; return; }
     if (['data', 'hora', 'objetivo'].includes(campo)) { p[campo] = t.value; tocar(p); salvar(); render(); }
     if (campo === 'cliente') { p.cliente = t.value.trim(); salvar(); }
+    if (campo === 'clienteId') {
+      const c = clienteDe(t.value), solto = t.selectedOptions[0] && t.selectedOptions[0].dataset.solto;
+      p.clienteId = c ? c.id : '';
+      p.cliente = c ? c.nome : (solto ? p.cliente : '');
+      tocar(p); salvar(); render();
+    }
   });
+  // Campos com formatação: guardam o texto puro (busca, contagem, copiar para a rede) e o HTML limpo.
+  function guardarEditor(ed) {
+    const campo = ed.dataset.rt;
+    if (!['conteudo', 'legenda', 'objetivoNota'].includes(campo)) return;
+    const p = porId(rota().id);
+    if (!p) return;
+    const { html, texto } = Editor.ler(ed);
+    if (html === (p[campo + 'Fmt'] || '') && texto === p[campo]) return;
+    p[campo] = texto; p[campo + 'Fmt'] = html; tocar(p); salvarLogo();
+    if (campo === 'legenda') document.getElementById('legenda-info').innerHTML = infoLegenda(p);
+  }
+  Editor.iniciar({ aoMudar: guardarEditor });
+
   viewEl.addEventListener('submit', e => {
     if (e.target.dataset.act !== 'comentar') return;
     e.preventDefault();
-    const p = porId(rota().id), fd = new FormData(e.target);
-    const texto = (fd.get('texto') || '').trim();
-    if (!p || !texto) return;
+    const p = porId(rota().id), fd = new FormData(e.target), ed = e.target.querySelector('[data-rt="comentario"]');
+    const { html, texto } = Editor.ler(ed);
+    if (!p) return;
+    if (!texto.trim()) { ed.focus(); return; }
     if (fd.get('autor')) DB.settings.autor = fd.get('autor').trim();
-    p.comentarios.push({ id: Banco.uid(), autor: DB.settings.autor || 'Eu', texto, em: new Date().toISOString() });
+    p.comentarios.push({ id: Banco.uid(), autor: DB.settings.autor || 'Eu', texto, fmt: html, em: new Date().toISOString() });
     tocar(p); salvar(); render();
     const lista = viewEl.querySelector('.coment-lista');
     if (lista) lista.lastElementChild.scrollIntoView({ block: 'nearest' });
   });
   viewEl.addEventListener('keydown', e => {
-    if (e.target.name === 'texto' && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.target.form.requestSubmit(); }
+    if (e.target.dataset && e.target.dataset.rt === 'comentario' && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.target.closest('form').requestSubmit(); }
   });
 
   function importar(arquivo) {
@@ -825,8 +1231,9 @@
   /* ---------------- Teclado e busca ---------------- */
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && modalRoot.innerHTML) { fecharModal(); return; }
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && modalRoot.querySelector('.visor')) { e.preventDefault(); passoMidia(e.key === 'ArrowRight' ? 1 : -1); return; }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); document.getElementById('busca').focus(); return; }
-    const digitando = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || modalRoot.innerHTML;
+    const digitando = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || document.activeElement.isContentEditable || modalRoot.innerHTML;
     if (digitando || e.metaKey || e.ctrlKey || e.altKey) return;
     const r = rota();
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
@@ -835,7 +1242,7 @@
       else if (r.nome === 'dia') location.hash = `#/dia/${somarDias(r.id, n)}`;
       else if (r.nome === 'meses') location.hash = `#/meses/${Number(r.id) + n}`;
     }
-    if (e.key === 'n' && r.nome !== 'post') modalNovoPost(r.nome === 'dia' ? r.id : undefined);
+    if (e.key === 'n' && r.nome !== 'post' && !LEITURA) modalNovoPost(r.nome === 'dia' ? r.id : undefined);
   });
   topEl.addEventListener('input', e => { if (e.target.id === 'busca') buscar(e.target.value); });
   topEl.addEventListener('keydown', e => {
@@ -873,10 +1280,10 @@
     try { existe = await Nuvem.existeDono(); } catch (e) { corpo.innerHTML = `<h1 id="acesso-t">Sem conexão<span class="ponto">.</span></h1><p class="acesso-sub">Não foi possível falar com o banco de dados. Confira a internet e recarregue a página.</p>`; return; }
     if (!existe) { corpo.innerHTML = `<h1 id="acesso-t">Acesso ainda não criado<span class="ponto">.</span></h1><p class="acesso-sub">Crie o seu acesso no sistema de projetos. Depois é só entrar aqui com o mesmo e-mail e senha.</p>`; return; }
     corpo.innerHTML = `<h1 id="acesso-t">Entrar<span class="ponto">.</span></h1>
-      <p class="acesso-sub">Use o mesmo e-mail e senha do sistema de projetos.</p>
+      <p class="acesso-sub">Entre com o seu e-mail. Quem recebeu um convite usa o código que veio nele.</p>
       <form id="acesso-form" class="acesso-form" novalidate>
         <label class="field"><span>E-mail</span><input type="email" name="email" autocomplete="username" required></label>
-        <label class="field"><span>Senha</span><input type="password" name="senha" autocomplete="current-password" required></label>
+        <label class="field"><span>Senha ou código de acesso</span><input type="password" name="senha" autocomplete="current-password" required></label>
         <p class="acesso-erro" id="acesso-erro" role="alert"></p>
         <button class="btn btn-primary" type="submit">Entrar</button>
       </form>`;
@@ -892,12 +1299,13 @@
         const r = await Nuvem.entrar(email, senha);
         if (!r.ok) {
           b.disabled = false; b.textContent = 'Entrar';
-          erro.textContent = r.erro === 'bloqueado' ? 'Muitas tentativas erradas. Espere 15 minutos e tente de novo.' : 'E-mail ou senha não conferem.';
+          erro.textContent = r.erro === 'bloqueado' ? 'Muitas tentativas erradas. Espere 15 minutos e tente de novo.'
+            : r.erro === 'suspenso' ? 'Este acesso está pausado. Fale com quem enviou o convite.'
+            : 'E-mail, senha ou código não conferem.';
           return;
         }
-        document.getElementById('acesso')?.remove(); document.documentElement.classList.remove('sem-acesso');
-        render(); toast('Bem-vindo');
-        setTimeout(subirPendentes, 3000);
+        // Recarrega para abrir do jeito certo para quem entrou (administrador, time ou cliente).
+        location.reload();
       } catch (err) { b.disabled = false; b.textContent = 'Entrar'; erro.textContent = 'Não foi possível agora. Confira a internet e tente de novo.'; }
     });
   }
@@ -910,15 +1318,24 @@
       novo: () => DB.posts.every(p => p.exemplo),
       obter: () => DB,
       trocar: novo => {
-        try { localStorage.setItem(Banco.CHAVE, JSON.stringify(novo)); } catch (e) { /* sem espaço */ }
-        DB = Banco.carregar(); Cosmos.aplicar(DB.settings.tema); render();
+        if (LEITURA) { DB = Banco.normalizar(novo); if (temaLocal()) DB.settings.tema = temaLocal(); }
+        else {
+          try { localStorage.setItem(Banco.CHAVE, JSON.stringify(novo)); } catch (e) { /* sem espaço */ }
+          DB = Banco.carregar(); ligarClientesAntigos();
+        }
+        Cosmos.aplicar(DB.settings.tema);
+        render();
       },
       // Alguém digitando ou com uma janela aberta: a busca espera, para não trocar os dados no meio.
-      ocupado: () => !!modalRoot.innerHTML.trim() || (viewEl.contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)),
+      ocupado: () => !!modalRoot.innerHTML.trim() || (viewEl.contains(document.activeElement) && (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || document.activeElement.isContentEditable)),
       aviso: msg => toast(msg, 'alert'),
       semAcesso: () => telaAcesso(),
       sincronizou: () => {},
     });
-    if (Nuvem.sessao()) setTimeout(subirPendentes, 3000);
+    if (Nuvem.sessao()) {
+      Nuvem.conferir().then(mudou => { if (mudou) location.reload(); });
+      setTimeout(subirPendentes, 3000);
+      carregarClientes();
+    }
   }
 })();

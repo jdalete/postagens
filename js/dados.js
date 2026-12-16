@@ -93,16 +93,19 @@ function novoBanco() {
   };
 }
 
+// Completa o que faltar num banco vindo do navegador ou do servidor.
+function normalizarBanco(db) {
+  const base = novoBanco();
+  db = db && typeof db === 'object' ? db : base;
+  db.settings = Object.assign(base.settings, db.settings || {});
+  db.posts = Array.isArray(db.posts) ? db.posts.map(normalizarPost) : [];
+  return db;
+}
+
 function carregarBanco() {
   try {
     const bruto = localStorage.getItem(CHAVE);
-    if (bruto) {
-      const db = JSON.parse(bruto);
-      const base = novoBanco();
-      db.settings = Object.assign(base.settings, db.settings || {});
-      db.posts = Array.isArray(db.posts) ? db.posts.map(normalizarPost) : [];
-      return db;
-    }
+    if (bruto) return normalizarBanco(JSON.parse(bruto));
   } catch (e) { console.warn('Banco ilegível, começando de novo', e); }
   const db = novoBanco();
   db.posts = exemplos();
@@ -112,7 +115,7 @@ function carregarBanco() {
 function normalizarPost(p) {
   return Object.assign({
     id: uid(), titulo: 'Post sem título', data: hojeIso(), hora: '', tipo: 'imagem', redes: [], publicadoEm: {},
-    objetivo: '', objetivoNota: '', status: 'ideia', cliente: '', conteudo: '', legenda: '',
+    objetivo: '', objetivoNota: '', status: 'ideia', cliente: '', clienteId: '', conteudo: '', legenda: '',
     midias: [], comentarios: [], criado: new Date().toISOString(), atualizado: new Date().toISOString(),
   }, p);
 }
@@ -154,4 +157,4 @@ function exemplos() {
   });
 }
 
-const Banco = { CHAVE, carregar: carregarBanco, normalizarPost, uid };
+const Banco = { CHAVE, carregar: carregarBanco, normalizar: normalizarBanco, vazio: () => normalizarBanco(novoBanco()), normalizarPost, uid };

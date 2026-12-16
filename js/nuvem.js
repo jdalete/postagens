@@ -7,7 +7,10 @@ const Nuvem = (() => {
   const CFG = window.APP_CONFIG && window.APP_CONFIG.supabaseUrl && window.APP_CONFIG.supabaseKey ? window.APP_CONFIG : null;
   const CHAVE_SESSAO = 'gestao-postagens.sessao';
   const lerSessao = () => { try { return JSON.parse(localStorage.getItem(CHAVE_SESSAO) || 'null'); } catch (e) { return null; } };
-  let sessao = lerSessao(); // { token, email }
+  let sessao = lerSessao(); // { token, email, papel, nome }
+  // papel: dono (vê e edita tudo) · editar (time, edita tudo) · ver (time, só vê) · cliente (só vê os posts dele)
+  const papel = () => (sessao && sessao.papel) || 'dono';
+  const soLeitura = () => ['ver', 'cliente'].includes(papel());
   const COLS = ['posts'];
   let app = null;          // { chave, novo, obter, trocar, aviso, ocupado, semAcesso, sincronizou }
   let meta = { rev: 0, base: null, dirty: false };
@@ -31,7 +34,7 @@ const Nuvem = (() => {
     return r;
   }
   function lerMeta() { try { Object.assign(meta, JSON.parse(localStorage.getItem(metaKey) || '{}')); } catch (e) { /* começa do zero */ } }
-  function gravarMeta() { try { localStorage.setItem(metaKey, JSON.stringify(meta)); } catch (e) { /* sem espaço */ } }
+  function gravarMeta() { if (soLeitura()) return; try { localStorage.setItem(metaKey, JSON.stringify(meta)); } catch (e) { /* sem espaço */ } }
 
   /* Junta a versão daqui (local) com a do banco (remoto), usando o retrato da última sincronização (base).
      Post que só um lado mudou: vale a mudança. Os dois mudaram: vale o daqui.
@@ -109,7 +112,7 @@ const Nuvem = (() => {
   }
 
   async function enviar() {
-    if (!CFG || !pronto || !sessao) return;
+    if (!CFG || !pronto || !sessao || soLeitura()) return;
     if (enviando) return enviando.then(() => { if (meta.dirty) return enviar(); });
     enviando = (async () => {
       try {
@@ -137,6 +140,12 @@ const Nuvem = (() => {
     try {
       const r = await rpc('post_state_get', {});
       avisouErro = false;
+      // Quem só vê: o banco vale sempre, nada daqui sobe.
+      if (soLeitura()) {
+        if (r && r.rev !== meta.rev) { meta.rev = r.rev; app.trocar(r.data); }
+        pronto = true;
+        return;
+      }
       if (!r) { meta.rev = 0; pronto = true; return enviar(); }   // banco vazio: sobe o que está aqui
       if (r.rev === meta.rev) { pronto = true; if (meta.dirty) return enviar(); return; }
       if (!meta.base) {
@@ -173,24 +182,40 @@ const Nuvem = (() => {
     sessao: () => sessao,
     pendente: () => !!meta.dirty,
     async existeDono() { return !!(await rpcLivre('dono_existe', {})); },
+    papel,
+    soLeitura,
     async entrar(email, senha) {
-      const r = await rpcLivre('dono_entrar', { p_email: email, p_senha: senha });
-      if (r && r.sessao) { guardarSessao({ token: r.sessao, email: email.trim().toLowerCase() }); return { ok: true }; }
+      const r = await rpcLivre('post_entrar', { p_email: email, p_senha: senha });
+      if (r && r.sessao) {
+        sessao = { token: r.sessao, email: email.trim().toLowerCase(), papel: r.papel || 'dono', nome: r.nome || '' };
+        localStorage.setItem(CHAVE_SESSAO, JSON.stringify(sessao));
+        return { ok: true, papel: sessao.papel };
+      }
       return r || { erro: 'invalido' };
     },
+    // Confere no servidor o papel desta sessão (pode ter mudado desde o login). Devolve true se mudou.
+    async conferir() {
+      if (!CFG || !sessao) return false;
+      try {
+        const q = await rpc('post_eu', {});
+        if (q && q.papel && q.papel !== papel()) { sessao = { ...sessao, papel: q.papel, nome: q.nome || sessao.nome }; localStorage.setItem(CHAVE_SESSAO, JSON.stringify(sessao)); return true; }
+      } catch (e) { /* sem internet: segue com o que tem */ }
+      return false;
+    },
+    chamar: (fn, body) => rpc(fn, body || {}),
     async sair() {
       if (meta.dirty) { try { await enviar(); } catch (e) { /* segue */ } }
       const t = sessao && sessao.token;
       sessao = null; try { localStorage.removeItem(CHAVE_SESSAO); } catch (e) { /* segue */ }
-      if (t) { try { await rpcLivre('dono_sair', { p_sessao: t }); } catch (e) { /* segue */ } }
+      if (t) { try { await rpcLivre('post_sair', { p_sessao: t }); } catch (e) { /* segue */ } }
       return !meta.dirty;
     },
     midias,
     buscar: () => buscar(),
     juntar, retrato, // usados nos testes
-    iniciar(opcoes) { app = opcoes; metaKey = opcoes.chave + '.nuvem'; lerMeta(); ligar(); },
+    iniciar(opcoes) { app = opcoes; metaKey = opcoes.chave + '.nuvem'; if (!soLeitura()) lerMeta(); ligar(); },
     salvou() {
-      if (!app) return;
+      if (!app || soLeitura()) return;
       mudancas++; meta.dirty = true; gravarMeta();
       clearTimeout(timer); timer = setTimeout(enviar, 800);
     },
