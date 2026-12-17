@@ -69,17 +69,18 @@ const statusDe = id => STATUS.find(s => s.id === id) || STATUS[0];
 // As três primeiras etapas andam sozinhas, pelo que o post já tem:
 // nada escrito = Ideia; algo escrito, mas falta legenda ou mídia = Em produção; legenda e mídia = Em aprovação.
 // Se o cliente pediu alteração, fica em produção até a equipe reenviar.
+// Link do Drive conta como mídia. Se a pessoa escolheu a etapa à mão (etapaManual), ela não muda sozinha.
 const ETAPAS_AUTO = ['ideia', 'producao', 'aprovacao'];
 function etapaAutomatica(p) {
   const tem = v => !!String(v || '').trim();
-  const temLegenda = tem(p.legenda), temMidia = (p.midias || []).length > 0;
+  const temLegenda = tem(p.legenda), temMidia = (p.midias || []).length > 0 || (p.links || []).length > 0;
   if (!tem(p.conteudo) && !temLegenda && !temMidia) return 'ideia';
   if (!temLegenda || !temMidia) return 'producao';
   return p.aprovacao && p.aprovacao.estado === 'alterar' ? 'producao' : 'aprovacao';
 }
 // Devolve true se a etapa mudou.
 function ajustarEtapa(p) {
-  if (!ETAPAS_AUTO.includes(p.status)) return false;
+  if (p.etapaManual || !ETAPAS_AUTO.includes(p.status)) return false;
   const nova = etapaAutomatica(p);
   if (nova === p.status) return false;
   p.status = nova;
@@ -137,7 +138,7 @@ function normalizarPost(p) {
   const q = Object.assign({
     id: uid(), titulo: 'Post sem título', data: hojeIso(), hora: '', tipo: 'imagem', redes: [], publicadoEm: {},
     objetivo: '', objetivoNota: '', status: 'ideia', cliente: '', clienteId: '', conteudo: '', legenda: '',
-    midias: [], comentarios: [], aprovacao: null, criado: new Date().toISOString(), atualizado: new Date().toISOString(),
+    midias: [], links: [], comentarios: [], aprovacao: null, etapaManual: false, criado: new Date().toISOString(), atualizado: new Date().toISOString(),
   }, p);
   ajustarEtapa(q);
   return q;

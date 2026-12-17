@@ -417,7 +417,7 @@
           ${p.cliente ? `<span class="pc-cliente">${icon('users', 13)}${esc(p.cliente)}</span>` : ''}
           <span class="pc-redes">${p.redes.length ? p.redes.map(redeDe).filter(Boolean).map(r => `<span class="rede-nome${p.publicadoEm[r.id] ? ' pub' : ''}" style="--rc:${r.cor}">${icon(r.icone, 13)}${esc(nomeRede(r))}${p.publicadoEm[r.id] ? icon('check', 12) : ''}</span>`).join('') : '<span class="dim">Nenhuma rede escolhida</span>'}</span>
           <span class="pc-rodape">
-            <span title="Mídias">${icon('image', 14)}${p.midias.length}</span>
+            <span title="Mídias">${icon('image', 14)}${totalMidias(p)}</span>
             <span title="Comentários">${icon('chat', 14)}${p.comentarios.length}</span>
             <span class="${p.legenda.trim() ? '' : 'falta'}" title="Legenda">${icon('text', 14)}${p.legenda.trim() ? 'Legenda pronta' : 'Sem legenda'}</span>
             ${p.redes.length ? `<span class="pc-prog">${nPub}/${p.redes.length} no ar</span>` : ''}
@@ -491,6 +491,51 @@
               </figure>`).join('')}</div>` : '';
   }
 
+  // Links de arquivos pesados (Drive, Dropbox, WeTransfer): abrem numa aba nova.
+  const urlSegura = u => /^https?:\/\/[^\s]+$/i.test(String(u || '').trim()) ? String(u).trim() : '';
+  function origemLink(url) {
+    try {
+      const u = new URL(url), h = u.hostname.replace(/^www\./, '');
+      if (/(^|\.)(drive|docs)\.google\.com$/.test(h)) return /\/folders\//.test(u.pathname) ? 'Pasta do Google Drive' : 'Google Drive';
+      if (/dropbox\.com$/.test(h)) return 'Dropbox';
+      if (/wetransfer\.com$|we\.tl$/.test(h)) return 'WeTransfer';
+      return h;
+    } catch (e) { return 'Link'; }
+  }
+  const totalMidias = p => p.midias.length + (p.links || []).length;
+  function linksLista(p, editar) {
+    const ls = (p.links || []).filter(l => urlSegura(l.url));
+    return ls.length ? `<ul class="links-midia">${ls.map(l => `
+              <li class="link-item">
+                <a class="link-abrir" href="${esc(urlSegura(l.url))}" target="_blank" rel="noopener noreferrer" title="Abrir em uma aba nova">
+                  <span class="link-ic">${icon(/Pasta/.test(origemLink(l.url)) ? 'folder' : 'link', 18)}</span>
+                  <span class="link-txt"><b>${esc(l.nome || origemLink(l.url))}</b><small>${esc(origemLink(l.url))}</small></span>
+                  <span class="link-ir">${icon('external', 15)}</span>
+                </a>
+                ${editar ? `<span class="link-acoes"><button class="icon-btn sm" data-act="editar-link" data-lid="${l.id}" title="Editar link" aria-label="Editar ${esc(l.nome || 'link')}">${icon('edit', 15)}</button><button class="icon-btn sm danger" data-act="tirar-link" data-lid="${l.id}" title="Remover link" aria-label="Remover ${esc(l.nome || 'link')}">${icon('trash', 15)}</button></span>` : ''}
+              </li>`).join('')}</ul>` : '';
+  }
+  function modalLink(p, l) {
+    abrirModal(`<h2>${l ? 'Editar link' : 'Link do Drive'}<span class="ponto">.</span></h2>
+      <p class="msub">Para arquivos pesados demais para anexar. Cole o link de compartilhamento do Google Drive (ou Dropbox, WeTransfer). Confira se ele está liberado para quem tem o link.</p>
+      <form id="form-link">
+        <div class="mcorpo">
+          <label class="field"><span>Link</span><input class="input" type="url" name="url" value="${l ? esc(l.url) : ''}" required placeholder="https://drive.google.com/…" autofocus></label>
+          <label class="field"><span>Nome <small class="dim">(opcional)</small></span><input class="input" name="nome" value="${l ? esc(l.nome || '') : ''}" maxlength="120" placeholder="Ex.: Vídeo final em 4K"></label>
+        </div>
+        <div class="mfoot"><button type="button" class="btn btn-ghost" data-act="fechar-modal">Cancelar</button><button class="btn btn-primary">${icon('link', 16)}${l ? 'Salvar link' : 'Adicionar link'}</button></div>
+      </form>`, m => m.querySelector('#form-link').addEventListener('submit', e => {
+      e.preventDefault();
+      const fd = new FormData(e.target), url = urlSegura(fd.get('url')), nome = String(fd.get('nome') || '').trim();
+      if (!url) { toast('O link precisa começar com https://', 'alert'); return; }
+      p.links = p.links || [];
+      if (l) Object.assign(l, { url, nome });
+      else p.links.push({ id: Banco.uid(), url, nome, em: new Date().toISOString() });
+      tocar(p); salvar(); fecharModal(); render();
+      toast(l ? 'Link atualizado' : 'Link adicionado', 'link');
+    }));
+  }
+
   /* ---------- Ficha do post ---------- */
   VIEWS.post = id => {
     const p = porId(id);
@@ -535,13 +580,14 @@
 
           <section class="panel">
             <div class="panel-head">
-              <div><h3>Mídia</h3><p class="sub">${p.midias.length ? plural(p.midias.length, 'arquivo anexado', 'arquivos anexados') : 'Imagens, vídeos ou outros arquivos do post.'}</p></div>
-              <label class="btn sm">${icon('paperclip', 15)}Anexar<input type="file" multiple hidden data-act="anexar"></label>
+              <div><h3>Mídia</h3><p class="sub">${totalMidias(p) ? plural(totalMidias(p), 'item anexado', 'itens anexados') : 'Imagens, vídeos ou outros arquivos do post.'}</p></div>
+              <div class="panel-acoes"><button class="btn sm" data-act="novo-link" title="Para arquivos pesados: cole o link do Google Drive">${icon('link', 15)}Link do Drive</button><label class="btn sm">${icon('paperclip', 15)}Anexar<input type="file" multiple hidden data-act="anexar"></label></div>
             </div>
             <label class="soltar" id="soltar">
               <input type="file" multiple hidden data-act="anexar">
-              ${icon('upload', 22)}<span><b>Arraste os arquivos aqui</b> ou clique para escolher</span><small>Fotos, vídeos, PDFs, até 50 MB cada. O arquivo original fica guardado e abre em qualquer aparelho com o seu login.</small>
+              ${icon('upload', 22)}<span><b>Arraste os arquivos aqui</b> ou clique para escolher</span><small>Fotos, vídeos, PDFs, até 50 MB cada. Arquivo mais pesado? Use o botão Link do Drive.</small>
             </label>
+            ${linksLista(p, true)}
             ${midiaGrade(p, true)}
           </section>
         </div>
@@ -592,15 +638,16 @@
 
 
   const resumoPost = p => `<div class="post-resumo">${tipoTag(p)}<span class="pc-hora">${icon('calendar', 14)}${dataCurta(p.data)}${p.hora ? ' · ' + p.hora : ''}</span>${pillStatus(p)}</div>`;
-  // Ideia, Em produção e Em aprovação andam sozinhas; Aprovado, Agendado e Publicado são marcadas à mão.
+  // Ideia, Em produção e Em aprovação andam sozinhas pelo que o post tem; qualquer etapa também pode ser escolhida à mão.
+  const etapaNoAuto = p => !p.etapaManual && ETAPAS_AUTO.includes(p.status);
   function segEtapas(p) {
-    const auto = ETAPAS_AUTO.includes(p.status);
+    const auto = etapaNoAuto(p);
     return `<div class="seg-etapas"><div class="seg seg-status" role="group" aria-label="Etapa do post">${STATUS.map(s => {
       const ehAuto = ETAPAS_AUTO.includes(s.id);
-      const act = ehAuto && auto ? 'etapa-auto' : 'status';
-      const dica = ehAuto ? (auto ? 'Muda sozinha conforme o post é preenchido' : 'Voltar para a etapa automática') : `Marcar como ${s.nome}`;
-      return `<button class="${p.status === s.id ? 'on' : ''} st-${s.id}${ehAuto ? ' auto' : ''}" data-act="${act}" data-v="${s.id}" aria-pressed="${p.status === s.id}" title="${dica}">${s.nome}</button>`;
-    }).join('')}</div><small class="etapa-dica">${icon('sparkle', 13)}As três primeiras etapas mudam sozinhas: nada escrito é Ideia, com texto é Em produção, com legenda e mídia vai para aprovação.</small></div>`;
+      return `<button class="${p.status === s.id ? 'on' : ''} st-${s.id}${ehAuto ? ' auto' : ''}" data-act="status" data-v="${s.id}" aria-pressed="${p.status === s.id}" title="Marcar como ${s.nome}">${s.nome}</button>`;
+    }).join('')}</div>${auto
+      ? `<small class="etapa-dica">${icon('sparkle', 13)}<span>Automática: nada escrito é Ideia, com texto é Em produção, com legenda e mídia vai para aprovação. Clique numa etapa para escolher à mão.</span></small>`
+      : `<small class="etapa-dica manual">${icon('edit', 13)}<span>Etapa escolhida à mão: ela não muda sozinha. <button class="link-btn" data-act="etapa-auto">Voltar ao automático</button></span></small>`}</div>`;
   }
   const primeiroNome = n => String(n || '').trim().split(/\s+/)[0] || 'O cliente';
   // Quadro de aprovação na ficha de quem edita (e de quem só vê, sem botões).
@@ -612,7 +659,7 @@
         ${comBotoes ? `<div class="aprov-acoes"><button class="btn sm" data-act="pedir-alteracao">${icon('edit', 15)}Registrar alteração</button><button class="btn sm btn-primary" data-act="aprovar">${icon('check', 15)}Marcar aprovado</button></div>` : ''}
       </section>`;
     if (a && a.estado === 'alterar' && ETAPAS_AUTO.includes(p.status)) {
-      const pronto = etapaAutomatica({ ...p, aprovacao: null }) === 'aprovacao';
+      const pronto = p.etapaManual || etapaAutomatica({ ...p, aprovacao: null }) === 'aprovacao';
       return `<section class="panel aprov aprov-alterar">
         <div class="aprov-topo">${icon('alert', 18)}<div><h3>${esc(primeiroNome(a.por))} pediu alteração</h3><p class="aprov-quando">${quando(a.em)}</p></div></div>
         <blockquote class="aprov-nota">${esc(a.nota)}</blockquote>
@@ -701,7 +748,8 @@
             ${p.legenda.trim() ? `<div class="rt-ver campo-ver">${legenda}</div>` : '<p class="vazio-ver">A legenda ainda não foi escrita.</p>'}
           </section>
           <section class="panel">
-            <div class="panel-head"><div><h3>Mídia</h3><p class="sub">${p.midias.length ? plural(p.midias.length, 'arquivo', 'arquivos') : 'Nenhum arquivo ainda.'}</p></div></div>
+            <div class="panel-head"><div><h3>Mídia</h3><p class="sub">${totalMidias(p) ? plural(totalMidias(p), 'item', 'itens') : 'Nenhum arquivo ainda.'}</p></div></div>
+            ${linksLista(p, false)}
             ${midiaGrade(p, false)}
           </section>
         </div>
@@ -1215,20 +1263,24 @@
       }
       case 'status': if (p) {
         const v = el.dataset.v;
+        if (v === p.status && p.etapaManual) break;
         if (v === 'publicado') p.redes.forEach(x => { if (!p.publicadoEm[x]) p.publicadoEm[x] = new Date().toISOString(); });
         else p.publicadoEm = {};
-        if (ETAPAS_AUTO.includes(v)) {
-          // volta ao automático: a etapa sai do que o post tem; uma aprovação antiga deixa de valer
-          if (p.aprovacao && p.aprovacao.estado === 'aprovado') p.aprovacao = null;
-          p.status = 'ideia'; ajustarEtapa(p);
-          p.atualizado = new Date().toISOString(); salvar(); render();
-          toast(`Etapa automática: ${statusDe(p.status).nome}`, 'flag');
-          break;
-        }
+        // voltar para antes de Aprovado: a aprovação antiga deixa de valer; ir para Em aprovação conta como reenvio
+        if (ETAPAS_AUTO.includes(v) && p.aprovacao && (p.aprovacao.estado === 'aprovado' || v === 'aprovacao')) p.aprovacao = null;
         if (v === 'aprovado' && !(p.aprovacao && p.aprovacao.estado === 'aprovado')) p.aprovacao = { estado: 'aprovado', nota: '', por: DB.settings.autor || 'Equipe', em: new Date().toISOString() };
-        p.status = v; tocar(p); salvar(); render();
+        p.status = v; p.etapaManual = true;
+        p.atualizado = new Date().toISOString(); salvar(); render();
+        if (ETAPAS_AUTO.includes(v)) toast(`Etapa fixada em ${statusDe(v).nome}. Ela não muda mais sozinha.`, 'flag');
       } break;
-      case 'etapa-auto': toast('Essa etapa muda sozinha conforme o post é preenchido', 'sparkle'); break;
+      case 'etapa-auto': if (p) {
+        p.etapaManual = false;
+        if (!ETAPAS_AUTO.includes(p.status)) { p.status = 'ideia'; p.publicadoEm = {}; }
+        if (p.aprovacao && p.aprovacao.estado === 'aprovado') p.aprovacao = null;
+        ajustarEtapa(p);
+        p.atualizado = new Date().toISOString(); salvar(); render();
+        toast(`Etapa automática: ${statusDe(p.status).nome}`, 'sparkle');
+      } break;
       case 'aprovar': if (p) {
         if (CLIENTE) confirmar('Aprovar este post?', 'A equipe é avisada e o post segue para o agendamento.', 'Aprovar', () => responderAprovacao(p, true, ''), 'btn-primary');
         else responderAprovacao(p, true, '');
@@ -1237,6 +1289,7 @@
       case 'reenviar': if (p) {
         const nota = p.aprovacao && p.aprovacao.nota;
         p.aprovacao = null;
+        if (p.etapaManual) p.status = 'aprovacao';
         p.comentarios.push({ id: Banco.uid(), autor: DB.settings.autor || 'Equipe', texto: `Ajustou e reenviou para aprovação.${nota ? ` Pedido: ${nota}` : ''}`, em: new Date().toISOString() });
         tocar(p); salvar(); render();
         toast(p.status === 'aprovacao' ? 'Reenviado para aprovação' : 'Falta legenda ou mídia para reenviar', p.status === 'aprovacao' ? 'check' : 'alert');
@@ -1287,6 +1340,15 @@
         confirmar('Remover a mídia?', `"${m.nome}" sai deste post e é apagada.`, 'Remover', async () => {
           await Midias.apagar(m.id, true).catch(() => {});
           p.midias = p.midias.filter(x => x.id !== m.id); tocar(p); salvar(); render(); toast('Mídia removida');
+        });
+      } break;
+      case 'novo-link': if (p) modalLink(p); break;
+      case 'editar-link': if (p) { const l = (p.links || []).find(x => x.id === el.dataset.lid); if (l) modalLink(p, l); } break;
+      case 'tirar-link': if (p) {
+        const l = (p.links || []).find(x => x.id === el.dataset.lid);
+        if (!l) break;
+        confirmar('Remover o link?', `"${l.nome || origemLink(l.url)}" sai deste post. O arquivo continua no Drive.`, 'Remover', () => {
+          p.links = p.links.filter(x => x.id !== l.id); tocar(p); salvar(); render(); toast('Link removido');
         });
       } break;
       case 'tirar-comentario': if (p) {
