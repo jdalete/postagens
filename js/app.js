@@ -441,7 +441,7 @@
               <div><h3>Conteúdo</h3><p class="sub">${esc(t.dica)}</p></div>
               <div class="panel-acoes"><button class="btn sm" data-act="modelo" title="Coloca a estrutura de ${esc(t.nome)} no conteúdo">${icon('sparkle', 15)}Usar modelo</button><button class="btn sm" data-act="copiar-campo" data-v="conteudo" title="Copia com a formatação, para colar no Notion">${icon('copy', 15)}Copiar</button></div>
             </div>
-            ${Editor.campo({ nome: 'conteudo', html: Editor.htmlDe(p.conteudoFmt, p.conteudo), placeholder: `${t.dica}. Cole do Notion ou use # para título, - para lista, [] para tarefa.`, classe: 'input campo-grande', rotulo: 'Conteúdo' })}
+            <div class="recolhe">${Editor.campo({ nome: 'conteudo', html: Editor.htmlDe(p.conteudoFmt, p.conteudo), placeholder: `${t.dica}. Cole do Notion ou use # para título, - para lista, [] para tarefa.`, classe: 'input campo-grande', rotulo: 'Conteúdo' })}${botaoVerMais}</div>
           </section>
 
           <section class="panel">
@@ -526,7 +526,7 @@
         <div class="post-main">
           <section class="panel">
             <div class="panel-head"><div><h3>Conteúdo</h3><p class="sub">${esc(t.nome)}</p></div>${p.conteudo.trim() ? `<button class="btn sm" data-act="copiar-campo" data-v="conteudo">${icon('copy', 15)}Copiar</button>` : ''}</div>
-            ${p.conteudo.trim() ? `<div class="rt-ver campo-ver">${conteudo}</div>` : '<p class="vazio-ver">O conteúdo ainda não foi escrito.</p>'}
+            ${p.conteudo.trim() ? `<div class="recolhe"><div class="rt-ver campo-ver">${conteudo}</div>${botaoVerMais}</div>` : '<p class="vazio-ver">O conteúdo ainda não foi escrito.</p>'}
           </section>
           <section class="panel">
             <div class="panel-head"><div><h3>Legenda</h3><p class="sub">O texto que vai junto do post.</p></div>${p.legenda.trim() ? `<button class="btn sm" data-act="copiar-campo" data-v="legenda">${icon('copy', 15)}Copiar</button>` : ''}</div>
@@ -572,7 +572,38 @@
   }
 
   // Miniaturas das mídias e área de soltar arquivos.
+  // Conteúdo longo fica recolhido com "Ver mais". Clicar para escrever abre tudo.
+  const ALTURA_RECOLHIDA = 440;
+  const botaoVerMais = `<button type="button" class="ver-mais" data-act="ver-mais" aria-expanded="false"><span>Ver mais</span>${icon('down', 15)}</button>`;
+  UI.abertos = UI.abertos || new Set();
+  function prepararRecolhe(id) {
+    viewEl.querySelectorAll('.recolhe').forEach(box => {
+      const campo = box.firstElementChild;
+      const longo = campo.scrollHeight > ALTURA_RECOLHIDA + 80; // só recolhe se sobrar um bom pedaço escondido
+      box.classList.toggle('longo', longo);
+      ajustarRecolhe(box, longo && !UI.abertos.has(id));
+    });
+  }
+  function ajustarRecolhe(box, fechado) {
+    box.classList.toggle('fechado', fechado);
+    const b = box.querySelector('.ver-mais');
+    if (!b) return;
+    b.setAttribute('aria-expanded', !fechado);
+    b.querySelector('span').textContent = fechado ? 'Ver mais' : 'Ver menos';
+  }
+  const abrirAoEscrever = e => {
+    const box = e.target.closest && e.target.closest('.recolhe.fechado');
+    if (box && box.firstElementChild.isContentEditable && !e.target.closest('.ver-mais')) { UI.abertos.add(rota().id); ajustarRecolhe(box, false); }
+  };
+  viewEl.addEventListener('focusin', abrirAoEscrever);
+  viewEl.addEventListener('pointerdown', abrirAoEscrever);
+  viewEl.addEventListener('focusout', e => {
+    const box = e.target.closest && e.target.closest('.recolhe');
+    if (box && !box.classList.contains('longo') && box.firstElementChild.scrollHeight > ALTURA_RECOLHIDA + 80) box.classList.add('longo');
+  });
+
   function depoisDoPost(id) {
+    prepararRecolhe(id);
     viewEl.querySelectorAll('.midia[data-mid]').forEach(async fig => {
       const img = fig.querySelector('img');
       if (!img) return;
@@ -992,7 +1023,7 @@
     const el = e.target.closest('[data-act]');
     if (!el || el.tagName === 'FORM' || el.tagName === 'SELECT' || (el.tagName === 'INPUT' && el.type !== 'checkbox')) return;
     const act = el.dataset.act, r = rota(), p = r.nome === 'post' ? porId(r.id) : null;
-    if (LEITURA && !['fechar-modal', 'ver-midia', 'baixar-midia', 'midia-passo', 'midia-ir', 'copiar-campo', 'tema', 'sair'].includes(act)) return;
+    if (LEITURA && !['fechar-modal', 'ver-mais', 'ver-midia', 'baixar-midia', 'midia-passo', 'midia-ir', 'copiar-campo', 'tema', 'sair'].includes(act)) return;
     if (act === 'anexar' || act === 'importar') return;
     if (act === 'publicado') return; // tratado no change
     switch (act) {
@@ -1112,6 +1143,13 @@
           try { await Nuvem.chamar('post_acesso_remover', { p_id: a.id }); guardarCodigo(a.id, null); ACESSOS.acessos = ACESSOS.acessos.filter(x => x.id !== a.id); render(); toast('Acesso removido'); }
           catch (e) { toast('Não foi possível agora. Confira a internet.', 'alert'); }
         });
+        break;
+      }
+      case 'ver-mais': {
+        const box = el.closest('.recolhe'), abrir = box.classList.contains('fechado'), id = rota().id;
+        if (abrir) UI.abertos.add(id); else UI.abertos.delete(id);
+        ajustarRecolhe(box, !abrir);
+        if (!abrir && box.getBoundingClientRect().top < 0) box.closest('.panel').scrollIntoView({ block: 'start', behavior: 'smooth' });
         break;
       }
       case 'tema': DB.settings.tema = Cosmos.aplicar(el.dataset.v); if (LEITURA) temaLocal(DB.settings.tema); salvar(); render(); break;

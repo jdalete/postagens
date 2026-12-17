@@ -522,3 +522,17 @@ html.leitura [data-act="novo-post"], html.leitura .mapa .sub { display: none; }
   .ac-linha .avatar { grid-area: av; } .ac-info { grid-area: info; } .ac-estado { grid-area: estado; justify-content: flex-start; } .ac-acoes { grid-area: acoes; justify-content: flex-start; }
   .ac-acoes:empty { display: none; }
 }
+
+/* Conteúdo longo recolhido com "Ver mais" */
+.recolhe { position: relative; }
+.recolhe.fechado > .rt, .recolhe.fechado > .campo-ver {
+  max-height: 440px; overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 110px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 110px), transparent);
+}
+.ver-mais { display: none; align-items: center; gap: 6px; margin: 10px auto 0; height: 34px; padding: 0 14px; border-radius: 999px;
+  font-size: 13.5px; font-weight: 600; color: var(--texto-2); background: rgba(var(--claro-rgb), .06); border: 1px solid var(--borda-forte); transition: background .2s, color .2s; }
+.ver-mais:hover { color: var(--texto); background: rgba(var(--claro-rgb), .1); }
+.ver-mais .ic { transition: transform .25s var(--suave, ease); }
+.recolhe.longo > .ver-mais { display: flex; }
+.recolhe:not(.fechado) > .ver-mais .ic { transform: rotate(180deg); }
