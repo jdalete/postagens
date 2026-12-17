@@ -62,7 +62,23 @@
     if (tudo) p.status = 'publicado';
     else if (p.status === 'publicado') p.status = 'agendado';
   }
-  function tocar(p) { p.atualizado = new Date().toISOString(); }
+  function tocar(p) {
+    p.atualizado = new Date().toISOString();
+    if (ajustarEtapa(p)) mostrarEtapa(p);
+  }
+  // Etapa mudou sozinha enquanto a ficha está aberta: troca só o topo e o quadro de aprovação (sem tirar o cursor do texto).
+  function mostrarEtapa(p) {
+    const r = rota();
+    if (r.nome !== 'post' || r.id !== p.id) return;
+    const topo = viewEl.querySelector('.post-topo');
+    if (!topo) return;
+    topo.querySelector('.post-resumo').outerHTML = resumoPost(p);
+    topo.querySelector('.seg-status').outerHTML = segEtapas(p);
+    const ap = viewEl.querySelector('#bloco-aprovacao');
+    if (ap) ap.innerHTML = blocoAprovacao(p);
+    centralizarEtapa();
+    toast(`O post passou para ${statusDe(p.status).nome}`, 'flag');
+  }
 
   // Tema escolhido por quem só vê: fica neste aparelho (o dele não muda o do administrador).
   function temaLocal(v) {
@@ -215,6 +231,69 @@
   const VIEWS = {};
 
   /* ---------- Calendário do mês ---------- */
+  // Para o cliente: os posts que esperam a aprovação dele, em qualquer mês.
+  function esperandoAprovacao() {
+    const lista = DB.posts.filter(p => p.status === 'aprovacao').sort(ordenar);
+    if (!lista.length) return '';
+    return `<section class="panel aprov aprov-espera aprov-lista">
+        <div class="aprov-topo">${icon('clock', 20)}<div><h3>${lista.length === 1 ? '1 post espera' : `${lista.length} posts esperam`} a sua aprovação</h3><p>Abra o post, confira e aprove ou peça alteração.</p></div></div>
+        <ul>${lista.map(p => `<li><a href="#/post/${p.id}">${icon(tipoDe(p.tipo).icone, 15)}<span>${esc(p.titulo)}</span><small>${dataCurta(p.data)}${p.hora ? ' · ' + p.hora : ''}</small>${icon('right', 15)}</a></li>`).join('')}</ul>
+      </section>`;
+  }
+
+  // Arrastar um post do calendário para outro dia. Ao soltar, confirma o horário.
+  let arrastado = null;
+  viewEl.addEventListener('dragstart', e => {
+    const el = e.target.closest && e.target.closest('.cal-post[data-post]');
+    if (!el || LEITURA) return;
+    arrastado = el.dataset.post;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', arrastado);
+    el.classList.add('arrastando');
+    document.documentElement.classList.add('movendo-post');
+  });
+  viewEl.addEventListener('dragend', () => {
+    arrastado = null;
+    document.documentElement.classList.remove('movendo-post');
+    viewEl.querySelectorAll('.arrastando, .cal-dia.alvo').forEach(x => x.classList.remove('arrastando', 'alvo'));
+  });
+  viewEl.addEventListener('dragover', e => {
+    const dia = arrastado && e.target.closest && e.target.closest('.cal-dia[data-dia]');
+    if (!dia) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (!dia.classList.contains('alvo')) { viewEl.querySelectorAll('.cal-dia.alvo').forEach(x => x.classList.remove('alvo')); dia.classList.add('alvo'); }
+  });
+  viewEl.addEventListener('dragleave', e => {
+    const dia = e.target.closest && e.target.closest('.cal-dia.alvo');
+    if (dia && !dia.contains(e.relatedTarget)) dia.classList.remove('alvo');
+  });
+  viewEl.addEventListener('drop', e => {
+    const dia = arrastado && e.target.closest && e.target.closest('.cal-dia[data-dia]');
+    if (!dia) return;
+    e.preventDefault();
+    const p = porId(arrastado), novo = dia.dataset.dia;
+    dia.classList.remove('alvo');
+    if (p && novo !== p.data) modalMover(p, novo);
+  });
+  function modalMover(p, novo) {
+    abrirModal(`<h2>Mover post<span class="ponto">.</span></h2>
+      <p class="msub"><b>${esc(p.titulo)}</b> sai de ${esc(dataLonga(p.data))} e vai para <b>${esc(dataLonga(novo))}</b>. Confira o horário.</p>
+      <form id="form-mover">
+        <div class="mcorpo"><div class="form-grid">
+          <label class="field"><span>Dia</span><input type="date" name="data" value="${novo}" required></label>
+          <label class="field"><span>Horário</span><input type="time" name="hora" value="${p.hora}" autofocus></label>
+        </div></div>
+        <div class="mfoot"><button type="button" class="btn btn-ghost" data-act="fechar-modal">Cancelar</button><button class="btn btn-primary">${icon('calendar', 16)}Mover post</button></div>
+      </form>`, m => m.querySelector('#form-mover').addEventListener('submit', e => {
+      e.preventDefault();
+      const fd = new FormData(e.target), data = fd.get('data');
+      if (!data) return;
+      p.data = data; p.hora = fd.get('hora') || '';
+      tocar(p); salvar(); fecharModal(); render();
+      toast(`Post movido para ${dataCurta(data)}${p.hora ? ' às ' + p.hora : ''}`, 'calendar');
+    }));
+  }
   VIEWS.mes = mes => {
     const [a, m] = mes.split('-').map(Number);
     const primeiro = new Date(a, m - 1, 1), diasNoMes = new Date(a, m, 0).getDate();
@@ -234,9 +313,9 @@
       const redes = [...new Set(lista.flatMap(p => p.redes))].map(redeDe).filter(Boolean);
       const temAtraso = lista.some(atrasado);
       celulas += `
-        <a class="cal-dia${fora ? ' fora' : ''}${iso === hoje ? ' hoje' : ''}${iso < hoje ? ' passado' : ''}${lista.length ? ' tem' : ''}" href="#/dia/${iso}" aria-label="${esc(dataLonga(iso))}: ${plural(lista.length, 'post', 'posts')}">
+        <a class="cal-dia${fora ? ' fora' : ''}${iso === hoje ? ' hoje' : ''}${iso < hoje ? ' passado' : ''}${lista.length ? ' tem' : ''}" href="#/dia/${iso}" data-dia="${iso}" draggable="false" aria-label="${esc(dataLonga(iso))}: ${plural(lista.length, 'post', 'posts')}">
           <span class="cal-topo"><span class="cal-num">${d.getDate()}</span>${lista.length ? `<span class="cal-qtd${temAtraso ? ' atraso' : ''}"><b>${lista.length}</b><span>${lista.length === 1 ? "post" : "posts"}</span></span>` : ''}</span>
-          ${lista.length ? `<span class="cal-posts">${lista.slice(0, 3).map(p => `<span class="cal-post st-${p.status}${atrasado(p) ? ' atraso' : ''}"><i></i>${icon(tipoDe(p.tipo).icone, 12)}<span>${esc(p.titulo)}</span></span>`).join('')}${lista.length > 3 ? `<span class="cal-mais">+${lista.length - 3} ${lista.length - 3 === 1 ? 'outro' : 'outros'}</span>` : ''}</span>` : ''}
+          ${lista.length ? `<span class="cal-posts">${lista.slice(0, 3).map(p => `<span class="cal-post st-${p.status}${atrasado(p) ? ' atraso' : ''}"${LEITURA ? '' : ` draggable="true" data-post="${p.id}" title="Arraste para outro dia"`}><i></i>${icon(tipoDe(p.tipo).icone, 12)}<span>${esc(p.titulo)}</span></span>`).join('')}${lista.length > 3 ? `<span class="cal-mais">+${lista.length - 3} ${lista.length - 3 === 1 ? 'outro' : 'outros'}</span>` : ''}</span>` : ''}
           ${redes.length ? `<span class="cal-redes">${redes.map(r => redeIc(r, 12)).join('')}</span>` : ''}
         </a>`;
     }
@@ -258,6 +337,7 @@
           <button class="btn btn-primary" data-act="novo-post" data-data="${mesIso(hoje) === mes ? hoje : mes + '-01'}">${icon('plus', 16)}Novo post</button>
         </div>
       </section>
+      ${CLIENTE ? esperandoAprovacao() : ''}
       <section class="kpis-mes">
         <div class="kpi"><span class="k">${icon('calendar', 14)}No mês</span><span class="v">${posts.length}</span></div>
         <div class="kpi"><span class="k">${icon('check', 14)}Publicados</span><span class="v">${pub}</span></div>
@@ -426,8 +506,8 @@
       </div>
       <section class="post-topo">
         <input class="title-input" data-campo="titulo" value="${esc(p.titulo)}" aria-label="Título do post" placeholder="Título do post" maxlength="140">
-        <div class="post-resumo">${tipoTag(p)}<span class="pc-hora">${icon('calendar', 14)}${dataCurta(p.data)}${p.hora ? ' · ' + p.hora : ''}</span>${pillStatus(p)}</div>
-        <div class="seg seg-status" role="group" aria-label="Situação">${STATUS.map(s => `<button class="${p.status === s.id ? 'on' : ''} st-${s.id}" data-act="status" data-v="${s.id}" aria-pressed="${p.status === s.id}">${s.nome}</button>`).join('')}</div>
+        ${resumoPost(p)}
+        ${segEtapas(p)}
       </section>
       <div class="post-grade">
         <div class="post-main">
@@ -467,6 +547,7 @@
         </div>
 
         <aside class="post-lado">
+          <div id="bloco-aprovacao">${blocoAprovacao(p)}</div>
           <section class="panel">
             <div class="panel-head"><h3>Publicação</h3></div>
             <div class="form-grid">
@@ -509,6 +590,92 @@
       </div>`;
   };
 
+
+  const resumoPost = p => `<div class="post-resumo">${tipoTag(p)}<span class="pc-hora">${icon('calendar', 14)}${dataCurta(p.data)}${p.hora ? ' · ' + p.hora : ''}</span>${pillStatus(p)}</div>`;
+  // Ideia, Em produção e Em aprovação andam sozinhas; Aprovado, Agendado e Publicado são marcadas à mão.
+  function segEtapas(p) {
+    const auto = ETAPAS_AUTO.includes(p.status);
+    return `<div class="seg-etapas"><div class="seg seg-status" role="group" aria-label="Etapa do post">${STATUS.map(s => {
+      const ehAuto = ETAPAS_AUTO.includes(s.id);
+      const act = ehAuto && auto ? 'etapa-auto' : 'status';
+      const dica = ehAuto ? (auto ? 'Muda sozinha conforme o post é preenchido' : 'Voltar para a etapa automática') : `Marcar como ${s.nome}`;
+      return `<button class="${p.status === s.id ? 'on' : ''} st-${s.id}${ehAuto ? ' auto' : ''}" data-act="${act}" data-v="${s.id}" aria-pressed="${p.status === s.id}" title="${dica}">${s.nome}</button>`;
+    }).join('')}</div><small class="etapa-dica">${icon('sparkle', 13)}As três primeiras etapas mudam sozinhas: nada escrito é Ideia, com texto é Em produção, com legenda e mídia vai para aprovação.</small></div>`;
+  }
+  const primeiroNome = n => String(n || '').trim().split(/\s+/)[0] || 'O cliente';
+  // Quadro de aprovação na ficha de quem edita (e de quem só vê, sem botões).
+  function blocoAprovacao(p, comBotoes = true) {
+    const a = p.aprovacao;
+    if (p.status === 'aprovacao') return `<section class="panel aprov aprov-espera">
+        <div class="aprov-topo">${icon('clock', 18)}<div><h3>Esperando aprovação</h3>
+        <p>${p.clienteId ? `${esc(p.cliente)} vê os botões Aprovar e Pedir alteração ao abrir este post pelo link.` : 'Escolha o cliente na ficha para ele aprovar pelo link dele.'}</p></div></div>
+        ${comBotoes ? `<div class="aprov-acoes"><button class="btn sm" data-act="pedir-alteracao">${icon('edit', 15)}Registrar alteração</button><button class="btn sm btn-primary" data-act="aprovar">${icon('check', 15)}Marcar aprovado</button></div>` : ''}
+      </section>`;
+    if (a && a.estado === 'alterar' && ETAPAS_AUTO.includes(p.status)) {
+      const pronto = etapaAutomatica({ ...p, aprovacao: null }) === 'aprovacao';
+      return `<section class="panel aprov aprov-alterar">
+        <div class="aprov-topo">${icon('alert', 18)}<div><h3>${esc(primeiroNome(a.por))} pediu alteração</h3><p class="aprov-quando">${quando(a.em)}</p></div></div>
+        <blockquote class="aprov-nota">${esc(a.nota)}</blockquote>
+        ${comBotoes ? `<div class="aprov-acoes"><button class="btn sm btn-primary" data-act="reenviar"${pronto ? '' : ' disabled'}>${icon('send', 15)}Reenviar para aprovação</button></div>
+        ${pronto ? '' : '<small class="ajuda">Para reenviar, o post precisa ter legenda e mídia.</small>'}` : ''}
+      </section>`;
+    }
+    if (a && a.estado === 'aprovado' && !ETAPAS_AUTO.includes(p.status)) return `<section class="panel aprov aprov-ok">
+        <div class="aprov-topo">${icon('check', 18)}<div><h3>Aprovado por ${esc(primeiroNome(a.por))}</h3><p class="aprov-quando">${quando(a.em)}</p></div></div>
+      </section>`;
+    return '';
+  }
+  // Quadro do cliente: aprovar ou pedir alteração.
+  function aprovacaoCliente(p) {
+    const a = p.aprovacao;
+    if (p.status === 'aprovacao') return `<section class="panel aprov aprov-espera aprov-cliente">
+        <div class="aprov-topo">${icon('clock', 20)}<div><h3>Este post espera a sua aprovação</h3><p>Confira o conteúdo, a legenda e as mídias abaixo. Se estiver tudo certo, aprove. Se algo precisa mudar, conte para a equipe.</p></div></div>
+        <div class="aprov-acoes"><button class="btn" data-act="pedir-alteracao">${icon('edit', 16)}Pedir alteração</button><button class="btn btn-primary" data-act="aprovar">${icon('check', 16)}Aprovar post</button></div>
+      </section>`;
+    if (a && a.estado === 'alterar' && ETAPAS_AUTO.includes(p.status)) return `<section class="panel aprov aprov-alterar aprov-cliente">
+        <div class="aprov-topo">${icon('edit', 18)}<div><h3>Você pediu alteração</h3><p class="aprov-quando">${quando(a.em)}. A equipe está ajustando e manda de novo para você aprovar.</p></div></div>
+        <blockquote class="aprov-nota">${esc(a.nota)}</blockquote>
+      </section>`;
+    if (a && a.estado === 'aprovado' && !ETAPAS_AUTO.includes(p.status)) return `<section class="panel aprov aprov-ok aprov-cliente">
+        <div class="aprov-topo">${icon('check', 18)}<div><h3>Você aprovou este post</h3><p class="aprov-quando">${quando(a.em)}</p></div></div>
+      </section>`;
+    return '';
+  }
+  async function responderAprovacao(p, aprovado, nota) {
+    if (CLIENTE) {
+      try {
+        const r = await Nuvem.chamar('post_aprovar', { p_post: p.id, p_aprovado: aprovado, p_nota: nota || '' });
+        if (!r || !r.ok) {
+          toast(r && r.erro === 'etapa' ? 'Este post já saiu da aprovação. A página vai atualizar.' : 'Não foi possível enviar agora.', 'alert');
+          if (r && r.erro === 'etapa') Nuvem.buscar();
+          return;
+        }
+        p.status = r.status; p.aprovacao = r.aprovacao;
+        render();
+        toast(aprovado ? 'Post aprovado. Obrigado!' : 'Pedido enviado para a equipe');
+      } catch (e) { toast('Não foi possível agora. Confira a internet.', 'alert'); }
+      return;
+    }
+    const por = DB.settings.autor || 'Equipe', em = new Date().toISOString();
+    p.aprovacao = { estado: aprovado ? 'aprovado' : 'alterar', nota: aprovado ? '' : nota, por: p.cliente ? `${p.cliente} (registrado por ${por})` : por, em };
+    p.status = aprovado ? 'aprovado' : 'producao';
+    p.comentarios.push({ id: Banco.uid(), autor: por, texto: aprovado ? `Registrou a aprovação${p.cliente ? ` de ${p.cliente}` : ''}.` : `Registrou um pedido de alteração${p.cliente ? ` de ${p.cliente}` : ''}: ${nota}`, em });
+    tocar(p); salvar(); render();
+    toast(aprovado ? 'Post marcado como aprovado' : 'Alteração registrada');
+  }
+  function modalAlteracao(p) {
+    abrirModal(`<h2>O que precisa mudar<span class="ponto">?</span></h2>
+      <p class="msub">${CLIENTE ? 'Conte para a equipe o que você quer diferente neste post. Ele volta para produção e chega de novo para você aprovar.' : 'O post volta para produção até você reenviar para aprovação.'}</p>
+      <form id="form-alteracao">
+        <div class="mcorpo"><label class="field"><span>Alterações</span><textarea class="input" name="nota" rows="5" required maxlength="3000" placeholder="Ex.: trocar a foto do card 2 e deixar o título mais curto" autofocus></textarea></label></div>
+        <div class="mfoot"><button type="button" class="btn btn-ghost" data-act="fechar-modal">Cancelar</button><button class="btn btn-primary">${icon('send', 16)}Enviar pedido</button></div>
+      </form>`, m => m.querySelector('#form-alteracao').addEventListener('submit', e => {
+      e.preventDefault();
+      const nota = new FormData(e.target).get('nota').trim();
+      if (!nota) return;
+      fecharModal(); responderAprovacao(p, false, nota);
+    }));
+  }
   // Ficha de quem só vê (cliente ou time com acesso de leitura): sem campos de edição.
   function postLeitura(p) {
     const t = tipoDe(p.tipo), ob = objetivoDe(p.objetivo);
@@ -520,8 +687,9 @@
       </div>
       <section class="post-topo">
         <h1 class="titulo-ver">${esc(p.titulo)}</h1>
-        <div class="post-resumo">${tipoTag(p)}<span class="pc-hora">${icon('calendar', 14)}${dataCurta(p.data)}${p.hora ? ' · ' + p.hora : ''}</span>${pillStatus(p)}</div>
+        ${resumoPost(p)}
       </section>
+      ${CLIENTE ? aprovacaoCliente(p) : ''}
       <div class="post-grade">
         <div class="post-main">
           <section class="panel">
@@ -538,6 +706,7 @@
           </section>
         </div>
         <aside class="post-lado">
+          ${CLIENTE ? '' : `<div id="bloco-aprovacao">${blocoAprovacao(p, false)}</div>`}
           <section class="panel">
             <div class="panel-head"><h3>Publicação</h3></div>
             <dl class="ficha-ver">
@@ -602,8 +771,14 @@
     if (box && !box.classList.contains('longo') && box.firstElementChild.scrollHeight > ALTURA_RECOLHIDA + 80) box.classList.add('longo');
   });
 
+  // No celular a faixa de etapas desliza: deixa a etapa atual à vista.
+  function centralizarEtapa() {
+    const seg = viewEl.querySelector('.seg-status'), on = seg && seg.querySelector('.on');
+    if (on && seg.scrollWidth > seg.clientWidth) seg.scrollLeft = on.offsetLeft - (seg.clientWidth - on.offsetWidth) / 2;
+  }
   function depoisDoPost(id) {
     prepararRecolhe(id);
+    centralizarEtapa();
     viewEl.querySelectorAll('.midia[data-mid]').forEach(async fig => {
       const img = fig.querySelector('img');
       if (!img) return;
@@ -920,9 +1095,9 @@
     if (aoAbrir) aoAbrir(modalRoot.querySelector('.modal'));
   }
   const fecharModal = () => { modalRoot.innerHTML = ''; visor = null; };
-  function confirmar(titulo, texto, rotulo, acao) {
+  function confirmar(titulo, texto, rotulo, acao, classe = 'btn-danger') {
     abrirModal(`<h2>${esc(titulo)}</h2><p class="msub">${esc(texto)}</p>
-      <div class="mfoot"><button class="btn btn-ghost" data-act="fechar-modal">Cancelar</button><button class="btn btn-danger" id="confirmar-sim">${esc(rotulo)}</button></div>`,
+      <div class="mfoot"><button class="btn btn-ghost" data-act="fechar-modal">Cancelar</button><button class="btn ${classe}" id="confirmar-sim">${esc(rotulo)}</button></div>`,
     m => m.querySelector('#confirmar-sim').addEventListener('click', () => { fecharModal(); acao(); }));
   }
 
@@ -1023,7 +1198,7 @@
     const el = e.target.closest('[data-act]');
     if (!el || el.tagName === 'FORM' || el.tagName === 'SELECT' || (el.tagName === 'INPUT' && el.type !== 'checkbox')) return;
     const act = el.dataset.act, r = rota(), p = r.nome === 'post' ? porId(r.id) : null;
-    if (LEITURA && !['fechar-modal', 'ver-mais', 'ver-midia', 'baixar-midia', 'midia-passo', 'midia-ir', 'copiar-campo', 'tema', 'sair'].includes(act)) return;
+    if (LEITURA && !['fechar-modal', 'ver-mais', ...(CLIENTE ? ['aprovar', 'pedir-alteracao'] : []), 'ver-midia', 'baixar-midia', 'midia-passo', 'midia-ir', 'copiar-campo', 'tema', 'sair'].includes(act)) return;
     if (act === 'anexar' || act === 'importar') return;
     if (act === 'publicado') return; // tratado no change
     switch (act) {
@@ -1042,7 +1217,29 @@
         const v = el.dataset.v;
         if (v === 'publicado') p.redes.forEach(x => { if (!p.publicadoEm[x]) p.publicadoEm[x] = new Date().toISOString(); });
         else p.publicadoEm = {};
+        if (ETAPAS_AUTO.includes(v)) {
+          // volta ao automático: a etapa sai do que o post tem; uma aprovação antiga deixa de valer
+          if (p.aprovacao && p.aprovacao.estado === 'aprovado') p.aprovacao = null;
+          p.status = 'ideia'; ajustarEtapa(p);
+          p.atualizado = new Date().toISOString(); salvar(); render();
+          toast(`Etapa automática: ${statusDe(p.status).nome}`, 'flag');
+          break;
+        }
+        if (v === 'aprovado' && !(p.aprovacao && p.aprovacao.estado === 'aprovado')) p.aprovacao = { estado: 'aprovado', nota: '', por: DB.settings.autor || 'Equipe', em: new Date().toISOString() };
         p.status = v; tocar(p); salvar(); render();
+      } break;
+      case 'etapa-auto': toast('Essa etapa muda sozinha conforme o post é preenchido', 'sparkle'); break;
+      case 'aprovar': if (p) {
+        if (CLIENTE) confirmar('Aprovar este post?', 'A equipe é avisada e o post segue para o agendamento.', 'Aprovar', () => responderAprovacao(p, true, ''), 'btn-primary');
+        else responderAprovacao(p, true, '');
+      } break;
+      case 'pedir-alteracao': if (p) modalAlteracao(p); break;
+      case 'reenviar': if (p) {
+        const nota = p.aprovacao && p.aprovacao.nota;
+        p.aprovacao = null;
+        p.comentarios.push({ id: Banco.uid(), autor: DB.settings.autor || 'Equipe', texto: `Ajustou e reenviou para aprovação.${nota ? ` Pedido: ${nota}` : ''}`, em: new Date().toISOString() });
+        tocar(p); salvar(); render();
+        toast(p.status === 'aprovacao' ? 'Reenviado para aprovação' : 'Falta legenda ou mídia para reenviar', p.status === 'aprovacao' ? 'check' : 'alert');
       } break;
       case 'tipo': if (p) { p.tipo = el.dataset.v; tocar(p); salvar(); render(); } break;
       case 'modelo': if (p) {

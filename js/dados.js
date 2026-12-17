@@ -52,6 +52,7 @@ const STATUS = [
   { id: 'ideia', nome: 'Ideia' },
   { id: 'producao', nome: 'Em produção' },
   { id: 'aprovacao', nome: 'Em aprovação' },
+  { id: 'aprovado', nome: 'Aprovado' },
   { id: 'agendado', nome: 'Agendado' },
   { id: 'publicado', nome: 'Publicado' },
 ];
@@ -64,6 +65,26 @@ const tipoDe = id => TIPOS.find(t => t.id === id) || TIPOS[0];
 const redeDe = id => REDES.find(r => r.id === id);
 const objetivoDe = id => OBJETIVOS.find(o => o.id === id);
 const statusDe = id => STATUS.find(s => s.id === id) || STATUS[0];
+
+// As três primeiras etapas andam sozinhas, pelo que o post já tem:
+// nada escrito = Ideia; algo escrito, mas falta legenda ou mídia = Em produção; legenda e mídia = Em aprovação.
+// Se o cliente pediu alteração, fica em produção até a equipe reenviar.
+const ETAPAS_AUTO = ['ideia', 'producao', 'aprovacao'];
+function etapaAutomatica(p) {
+  const tem = v => !!String(v || '').trim();
+  const temLegenda = tem(p.legenda), temMidia = (p.midias || []).length > 0;
+  if (!tem(p.conteudo) && !temLegenda && !temMidia) return 'ideia';
+  if (!temLegenda || !temMidia) return 'producao';
+  return p.aprovacao && p.aprovacao.estado === 'alterar' ? 'producao' : 'aprovacao';
+}
+// Devolve true se a etapa mudou.
+function ajustarEtapa(p) {
+  if (!ETAPAS_AUTO.includes(p.status)) return false;
+  const nova = etapaAutomatica(p);
+  if (nova === p.status) return false;
+  p.status = nova;
+  return true;
+}
 
 /* ---------------- Datas (sempre no fuso local, como texto AAAA-MM-DD) ---------------- */
 const pad = n => String(n).padStart(2, '0');
@@ -113,11 +134,13 @@ function carregarBanco() {
 }
 
 function normalizarPost(p) {
-  return Object.assign({
+  const q = Object.assign({
     id: uid(), titulo: 'Post sem título', data: hojeIso(), hora: '', tipo: 'imagem', redes: [], publicadoEm: {},
     objetivo: '', objetivoNota: '', status: 'ideia', cliente: '', clienteId: '', conteudo: '', legenda: '',
-    midias: [], comentarios: [], criado: new Date().toISOString(), atualizado: new Date().toISOString(),
+    midias: [], comentarios: [], aprovacao: null, criado: new Date().toISOString(), atualizado: new Date().toISOString(),
   }, p);
+  ajustarEtapa(q);
+  return q;
 }
 
 // Posts de exemplo no mês atual, para o calendário não abrir vazio. Saem em Ajustes.

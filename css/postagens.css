@@ -7,17 +7,19 @@
   --st-aprovacao: var(--alerta);
   --st-agendado: var(--projetivo);
   --st-publicado: var(--positivo);
+  --st-aprovado: #4FD1E8;
   --st-atraso: #FF8A9A;
 }
 .st-ideia { --st: var(--st-ideia); --st-rgb: var(--claro-rgb); }
 .st-producao { --st: var(--st-producao); --st-rgb: var(--acento-rgb); }
 .st-aprovacao { --st: var(--st-aprovacao); --st-rgb: var(--alerta-rgb); }
+.st-aprovado { --st: var(--st-aprovado); --st-rgb: 79, 209, 232; }
 .st-agendado { --st: var(--st-agendado); --st-rgb: 183, 155, 255; }
 .st-publicado { --st: var(--st-publicado); --st-rgb: var(--positivo-rgb); }
 .pill.st-ideia::before { box-shadow: none; }
-.pill:is(.st-ideia, .st-producao, .st-aprovacao, .st-agendado, .st-publicado) { color: var(--st); background: rgba(var(--st-rgb), .1); border-color: rgba(var(--st-rgb), .38); }
+.pill:is(.st-ideia, .st-producao, .st-aprovacao, .st-aprovado, .st-agendado, .st-publicado) { color: var(--st); background: rgba(var(--st-rgb), .1); border-color: rgba(var(--st-rgb), .38); }
 .pill.st-ideia { color: var(--texto-2); background: rgba(var(--claro-rgb), .05); border-color: var(--borda-forte); }
-.seg button.on:is(.st-ideia, .st-producao, .st-aprovacao, .st-agendado, .st-publicado) { color: var(--st); border-color: var(--st); box-shadow: 0 0 8px rgba(var(--st-rgb), .8), 0 0 20px -4px rgba(var(--st-rgb), .55), inset 0 0 6px rgba(var(--st-rgb), .3); }
+.seg button.on:is(.st-ideia, .st-producao, .st-aprovacao, .st-aprovado, .st-agendado, .st-publicado) { color: var(--st); border-color: var(--st); box-shadow: 0 0 8px rgba(var(--st-rgb), .8), 0 0 20px -4px rgba(var(--st-rgb), .55), inset 0 0 6px rgba(var(--st-rgb), .3); }
 .seg button.on.st-ideia { color: var(--texto); border-color: rgba(var(--claro-rgb), .5); box-shadow: 0 0 10px -2px rgba(var(--claro-rgb), .4); }
 
 /* ============ Cabeçalho das telas ============ */
@@ -536,3 +538,52 @@ html.leitura [data-act="novo-post"], html.leitura .mapa .sub { display: none; }
 .ver-mais .ic { transition: transform .25s var(--suave, ease); }
 .recolhe.longo > .ver-mais { display: flex; }
 .recolhe:not(.fechado) > .ver-mais .ic { transform: rotate(180deg); }
+
+/* ============ Etapas automáticas ============ */
+.seg-etapas { display: flex; flex-direction: column; gap: 8px; }
+.seg-status { max-width: 760px; }
+.seg-status button.auto:not(.on) { color: rgba(var(--claro-rgb), .38); }
+.etapa-dica { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--texto-3); }
+.etapa-dica .ic { flex: none; color: rgb(var(--acento-claro-rgb)); }
+@media (max-width: 600px) {
+  .seg.seg-status { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: max-content; overflow-x: auto; scrollbar-width: none; border-radius: 999px; }
+  .seg-status::-webkit-scrollbar { display: none; }
+  .seg-status button { padding: 7px 12px; }
+  .etapa-dica { align-items: flex-start; }
+  .etapa-dica .ic { margin-top: 2px; }
+}
+
+/* ============ Aprovação ============ */
+#bloco-aprovacao { display: contents; }
+.aprov { --ap: var(--st-aprovacao); --ap-rgb: var(--alerta-rgb); border-color: rgba(var(--ap-rgb), .35); background: linear-gradient(180deg, rgba(var(--ap-rgb), .09), rgba(var(--ap-rgb), .02)), var(--superficie, rgba(12, 16, 28, .6)); display: flex; flex-direction: column; gap: 14px; }
+.aprov-alterar { --ap: #FF8A9A; --ap-rgb: 255, 138, 154; }
+.aprov-ok { --ap: var(--st-aprovado); --ap-rgb: 79, 209, 232; }
+.aprov-topo { display: flex; gap: 12px; align-items: flex-start; }
+.aprov-topo > .ic { flex: none; color: var(--ap); margin-top: 2px; filter: drop-shadow(0 0 6px rgba(var(--ap-rgb), .7)); }
+.aprov-topo h3 { margin: 0; font-size: 1.02rem; font-weight: 600; }
+.aprov-topo p { margin: 4px 0 0; font-size: 13.5px; line-height: 1.5; color: var(--texto-2); }
+.aprov-topo .aprov-quando { font-size: 12.5px; color: var(--texto-3); }
+.aprov-nota { margin: 0; padding: 10px 12px; border-left: 2px solid var(--ap); border-radius: 0 10px 10px 0; background: rgba(0, 0, 0, .22); font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.aprov-acoes { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.aprov-acoes .btn[disabled] { opacity: .45; pointer-events: none; }
+.aprov-cliente { margin-bottom: 16px; padding: 20px 22px; }
+.aprov-cliente .aprov-topo h3 { font-size: 1.15rem; }
+.aprov-lista { margin-bottom: 16px; }
+.aprov-lista ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.aprov-lista a { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 10px; font-size: 14px; color: var(--texto); }
+.aprov-lista a:hover { background: rgba(var(--claro-rgb), .05); }
+.aprov-lista a > span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aprov-lista a > small { font-size: 12.5px; color: var(--texto-3); white-space: nowrap; }
+.aprov-lista a > .ic { flex: none; color: var(--texto-3); }
+@media (max-width: 600px) {
+  .aprov-cliente { padding: 16px; }
+  .aprov-cliente .aprov-acoes { display: grid; grid-template-columns: 1fr 1fr; }
+  .aprov-cliente .aprov-acoes .btn { justify-content: center; width: 100%; }
+}
+
+/* ============ Arrastar post para outro dia ============ */
+.cal-post[draggable="true"] { cursor: grab; border-radius: 6px; margin: 0 -4px; padding: 0 4px; transition: background .15s; }
+.cal-post[draggable="true"]:hover { background: rgba(var(--claro-rgb), .07); }
+.cal-post.arrastando { opacity: .35; }
+html.movendo-post .cal-dia:not(.alvo):hover { border-color: rgba(var(--claro-rgb), .08); background: none; box-shadow: none; }
+.cal-dia.alvo { border-color: rgba(var(--acento-claro-rgb), .8); background: rgba(var(--acento-rgb), .14); box-shadow: 0 0 0 1px rgba(var(--acento-rgb), .4), 0 0 30px -8px rgba(var(--acento-rgb), .9); }
