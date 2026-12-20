@@ -557,6 +557,7 @@ html.leitura [data-act="novo-post"], html.leitura .mapa .sub { display: none; }
 .etapa-dica { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--texto-3); }
 .etapa-dica .ic { flex: none; color: rgb(var(--acento-claro-rgb)); }
 .etapa-dica.manual .ic { color: var(--texto-3); }
+.etapa-dica.parado, .etapa-dica.parado .ic { color: var(--alerta); }
 .link-btn { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: rgb(var(--acento-claro-rgb)); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(var(--acento-claro-rgb), .4); }
 .link-btn:hover { text-decoration-color: currentColor; }
 @media (max-width: 600px) {

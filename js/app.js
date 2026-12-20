@@ -58,10 +58,17 @@
   // O post fica "Publicado" quando já saiu em pelo menos uma rede; as outras aparecem como pendentes.
   const pendenteEm = (p, r) => p.status === 'publicado' && p.redes.includes(r) && !p.publicadoEm[r];
   const redesPendentes = p => p.redes.filter(r => pendenteEm(p, r)).map(redeDe).filter(Boolean);
+  // Agendado vira Publicado sozinho no banco, na hora marcada (ferramentas/publicar-agendados.sql). autoPub = horário já tratado.
+  const horarioDe = p => `${p.data}T${p.hora || '23:59'}`;
+  const agoraBrasilia = () => new Date().toLocaleString('sv-SE', { timeZone: 'America/Sao_Paulo' }).slice(0, 16).replace(' ', 'T');
+  const horarioPassou = p => horarioDe(p) <= agoraBrasilia();
+  const textoHorario = p => `${dataCurta(p.data)} às ${p.hora || '23:59'}`;
+  // Voltou para Agendado depois da hora: foi de propósito (não saiu), então não marca de novo até mudar a data.
+  function voltouAgendado(p) { p.status = 'agendado'; if (horarioPassou(p)) p.autoPub = horarioDe(p); }
   function ajustarStatus(p) {
     Object.keys(p.publicadoEm).forEach(r => { if (!p.redes.includes(r)) delete p.publicadoEm[r]; });
     if (p.redes.some(r => p.publicadoEm[r])) p.status = 'publicado';
-    else if (p.status === 'publicado') p.status = 'agendado';
+    else if (p.status === 'publicado') voltouAgendado(p);
   }
   function tocar(p) {
     p.atualizado = new Date().toISOString();
@@ -652,6 +659,7 @@
       return `<button class="${p.status === s.id ? 'on' : ''} st-${s.id}${ehAuto ? ' auto' : ''}" data-act="status" data-v="${s.id}" aria-pressed="${p.status === s.id}" title="Marcar como ${s.nome}">${s.nome}</button>`;
     }).join('')}</div>${auto
       ? `<small class="etapa-dica">${icon('sparkle', 13)}<span>Automática: nada escrito é Ideia, com texto é Em produção, com legenda e mídia vai para aprovação. Clique numa etapa para escolher à mão.</span></small>`
+      : p.status === 'agendado' ? `<small class="etapa-dica${p.autoPub === horarioDe(p) ? ' parado' : ''}">${icon(p.autoPub === horarioDe(p) ? 'alert' : 'clock', 13)}<span>${p.autoPub === horarioDe(p) ? 'O horário já passou e o post não será marcado sozinho. Mude a data ou marque Publicado.' : `Vai para Publicado sozinho em ${textoHorario(p)}${p.hora ? '' : ', por estar sem horário'}.`}</span></small>`
       : `<small class="etapa-dica manual">${icon('edit', 13)}<span>Etapa escolhida à mão: ela não muda sozinha. <button class="link-btn" data-act="etapa-auto">Voltar ao automático</button></span></small>`}</div>`;
   }
   const primeiroNome = n => String(n || '').trim().split(/\s+/)[0] || 'O cliente';
@@ -1274,9 +1282,11 @@
         // voltar para antes de Aprovado: a aprovação antiga deixa de valer; ir para Em aprovação conta como reenvio
         if (ETAPAS_AUTO.includes(v) && p.aprovacao && (p.aprovacao.estado === 'aprovado' || v === 'aprovacao')) p.aprovacao = null;
         if (v === 'aprovado' && !(p.aprovacao && p.aprovacao.estado === 'aprovado')) p.aprovacao = { estado: 'aprovado', nota: '', por: DB.settings.autor || 'Equipe', em: new Date().toISOString() };
-        p.status = v; p.etapaManual = true;
+        if (v === 'agendado') voltouAgendado(p); else p.status = v;
+        p.etapaManual = true;
         p.atualizado = new Date().toISOString(); salvar(); render();
         if (ETAPAS_AUTO.includes(v)) toast(`Etapa fixada em ${statusDe(v).nome}. Ela não muda mais sozinha.`, 'flag');
+        if (v === 'agendado') toast(horarioPassou(p) ? 'O horário deste post já passou. Mude a data para ele ser marcado sozinho.' : `Vai para Publicado sozinho em ${textoHorario(p)}`, horarioPassou(p) ? 'alert' : 'clock');
       } break;
       case 'etapa-auto': if (p) {
         p.etapaManual = false;
@@ -1363,7 +1373,7 @@
       } break;
       case 'duplicar': if (p) {
         const novo = Banco.normalizarPost(JSON.parse(JSON.stringify(p)));
-        Object.assign(novo, { id: Banco.uid(), titulo: `${p.titulo} (cópia)`, status: 'ideia', publicadoEm: {}, comentarios: [], exemplo: false, criado: new Date().toISOString() });
+        Object.assign(novo, { id: Banco.uid(), titulo: `${p.titulo} (cópia)`, status: 'ideia', publicadoEm: {}, autoPub: '', comentarios: [], exemplo: false, criado: new Date().toISOString() });
         novo.midias = [];
         for (const m of p.midias) { const c = await Midias.copiar(m.id, m.nuvem).catch(() => null); if (c) novo.midias.push({ ...m, id: c.id, nuvem: c.nuvem }); }
         DB.posts.push(novo); salvar(); location.hash = `#/post/${novo.id}`; toast('Post duplicado');
