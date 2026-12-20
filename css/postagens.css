@@ -601,3 +601,23 @@ html.leitura [data-act="novo-post"], html.leitura .mapa .sub { display: none; }
 .cal-post.arrastando { opacity: .35; }
 html.movendo-post .cal-dia:not(.alvo):hover { border-color: rgba(var(--claro-rgb), .08); background: none; box-shadow: none; }
 .cal-dia.alvo { border-color: rgba(var(--acento-claro-rgb), .8); background: rgba(var(--acento-rgb), .14); box-shadow: 0 0 0 1px rgba(var(--acento-rgb), .4), 0 0 30px -8px rgba(var(--acento-rgb), .9); }
+
+/* ============ Rede pendente (post já publicado, falta sair nesta rede) ============ */
+.pill.pend { color: var(--alerta); background: rgba(var(--alerta-rgb), .1); border-color: rgba(var(--alerta-rgb), .38); white-space: nowrap; }
+.pill.pend::before { display: none; }
+.rede-ic.pend { position: relative; }
+.selo-pend { position: absolute; right: -4px; bottom: -4px; width: 13px; height: 13px; border-radius: 50%; display: grid; place-items: center; color: #14100A; background: var(--alerta); }
+.selo-pend .ic { stroke-width: 3; }
+.cal-post > .cal-pend { flex: none; display: grid; place-items: center; margin-left: auto; }
+.cal-post > .cal-pend .ic { display: block; color: var(--alerta); }
+.rede-nome.pend { box-shadow: inset 0 0 0 1px rgba(var(--alerta-rgb), .5); }
+.rede-nome.pend > .ic:last-child { color: var(--alerta); }
+.mapa-cel.pend { border: 1.5px dashed var(--alerta); background: rgba(var(--alerta-rgb), .12); color: var(--alerta); }
+.mapa-legenda .m-pend { border: 1.5px dashed var(--alerta); background: rgba(var(--alerta-rgb), .12); }
+.pub-linha small.pend, .ficha-ver .pub-linha small.pend { display: inline-flex; align-items: center; gap: 4px; color: var(--alerta); }
+@media (max-width: 575.98px) {
+  .lr-st { align-items: center; }
+  .lr-st .pill.pend { order: -1; padding: 0; border: 0; background: none; }
+  .lr-st .pill.pend > span { display: none; }
+  .lr-st .pill.pend .ic { width: 16px; height: 16px; }
+}

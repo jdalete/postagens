@@ -140,6 +140,8 @@ function normalizarPost(p) {
     objetivo: '', objetivoNota: '', status: 'ideia', cliente: '', clienteId: '', conteudo: '', legenda: '',
     midias: [], links: [], comentarios: [], aprovacao: null, etapaManual: false, criado: new Date().toISOString(), atualizado: new Date().toISOString(),
   }, p);
+  // já saiu em alguma rede: é Publicado, e as redes que faltam ficam pendentes
+  if (q.status === 'agendado' && q.redes.some(r => q.publicadoEm[r])) q.status = 'publicado';
   ajustarEtapa(q);
   return q;
 }

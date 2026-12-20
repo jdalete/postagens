@@ -55,11 +55,12 @@
   const redesAtivas = () => REDES.filter(r => DB.settings.redes.includes(r.id));
   const nomeRede = r => r.curto || r.nome;
 
-  // O post fica "Publicado" quando todas as redes dele foram marcadas.
+  // O post fica "Publicado" quando já saiu em pelo menos uma rede; as outras aparecem como pendentes.
+  const pendenteEm = (p, r) => p.status === 'publicado' && p.redes.includes(r) && !p.publicadoEm[r];
+  const redesPendentes = p => p.redes.filter(r => pendenteEm(p, r)).map(redeDe).filter(Boolean);
   function ajustarStatus(p) {
     Object.keys(p.publicadoEm).forEach(r => { if (!p.redes.includes(r)) delete p.publicadoEm[r]; });
-    const tudo = p.redes.length > 0 && p.redes.every(r => p.publicadoEm[r]);
-    if (tudo) p.status = 'publicado';
+    if (p.redes.some(r => p.publicadoEm[r])) p.status = 'publicado';
     else if (p.status === 'publicado') p.status = 'agendado';
   }
   function tocar(p) {
@@ -125,9 +126,13 @@
   }
 
   /* ---------------- Peças visuais ---------------- */
-  const pillStatus = p => `<span class="pill st-${p.status}">${statusDe(p.status).nome}</span>${atrasado(p) ? '<span class="pill late">Atrasado</span>' : ''}`;
-  const redeIc = (r, tam = 14, pub) => `<span class="rede-ic${pub ? ' pub' : ''}" style="--rc:${r.cor}" title="${esc(r.nome)}${pub ? ' · publicado' : ''}">${icon(r.icone, tam)}</span>`;
-  const redesDoPost = (p, tam) => p.redes.map(redeDe).filter(Boolean).map(r => redeIc(r, tam, p.publicadoEm[r.id])).join('');
+  const pillStatus = p => `<span class="pill st-${p.status}">${statusDe(p.status).nome}</span>${atrasado(p) ? '<span class="pill late">Atrasado</span>' : ''}${pillPendente(p)}`;
+  const pillPendente = p => {
+    const f = redesPendentes(p);
+    return f.length ? `<span class="pill pend" title="Falta publicar em: ${esc(f.map(r => r.nome).join(', '))}">${icon('clock', 12)}<span>${f.length === 1 ? `${esc(nomeRede(f[0]))} pendente` : `${f.length} redes pendentes`}</span></span>` : '';
+  };
+  const redeIc = (r, tam = 14, pub, pend) => `<span class="rede-ic${pub ? ' pub' : ''}${pend ? ' pend' : ''}" style="--rc:${r.cor}" title="${esc(r.nome)}${pub ? ' · publicado' : pend ? ' · pendente' : ''}">${icon(r.icone, tam)}${pend ? `<i class="selo-pend">${icon('clock', 9)}</i>` : ''}</span>`;
+  const redesDoPost = (p, tam) => p.redes.map(redeDe).filter(Boolean).map(r => redeIc(r, tam, p.publicadoEm[r.id], pendenteEm(p, r.id))).join('');
   const tipoTag = p => { const t = tipoDe(p.tipo); return `<span class="tipo-tag">${icon(t.icone, 14)}${esc(t.nome)}</span>`; };
 
   /* ---------------- Rotas ---------------- */
@@ -315,8 +320,8 @@
       celulas += `
         <a class="cal-dia${fora ? ' fora' : ''}${iso === hoje ? ' hoje' : ''}${iso < hoje ? ' passado' : ''}${lista.length ? ' tem' : ''}" href="#/dia/${iso}" data-dia="${iso}" draggable="false" aria-label="${esc(dataLonga(iso))}: ${plural(lista.length, 'post', 'posts')}">
           <span class="cal-topo"><span class="cal-num">${d.getDate()}</span>${lista.length ? `<span class="cal-qtd${temAtraso ? ' atraso' : ''}"><b>${lista.length}</b><span>${lista.length === 1 ? "post" : "posts"}</span></span>` : ''}</span>
-          ${lista.length ? `<span class="cal-posts">${lista.slice(0, 3).map(p => `<span class="cal-post st-${p.status}${atrasado(p) ? ' atraso' : ''}"${LEITURA ? '' : ` draggable="true" data-post="${p.id}" title="Arraste para outro dia"`}><i></i>${icon(tipoDe(p.tipo).icone, 12)}<span>${esc(p.titulo)}</span></span>`).join('')}${lista.length > 3 ? `<span class="cal-mais">+${lista.length - 3} ${lista.length - 3 === 1 ? 'outro' : 'outros'}</span>` : ''}</span>` : ''}
-          ${redes.length ? `<span class="cal-redes">${redes.map(r => redeIc(r, 12)).join('')}</span>` : ''}
+          ${lista.length ? `<span class="cal-posts">${lista.slice(0, 3).map(p => `<span class="cal-post st-${p.status}${atrasado(p) ? ' atraso' : ''}"${LEITURA ? '' : ` draggable="true" data-post="${p.id}" title="Arraste para outro dia"`}><i></i>${icon(tipoDe(p.tipo).icone, 12)}<span>${esc(p.titulo)}</span>${redesPendentes(p).length ? `<b class="cal-pend" title="Falta publicar em: ${esc(redesPendentes(p).map(r => r.nome).join(', '))}">${icon('clock', 12)}</b>` : ''}</span>`).join('')}${lista.length > 3 ? `<span class="cal-mais">+${lista.length - 3} ${lista.length - 3 === 1 ? 'outro' : 'outros'}</span>` : ''}</span>` : ''}
+          ${redes.length ? `<span class="cal-redes">${redes.map(r => redeIc(r, 12, false, lista.some(p => pendenteEm(p, r.id)))).join('')}</span>` : ''}
         </a>`;
     }
     return `
@@ -415,7 +420,7 @@
           <h3>${esc(p.titulo)}</h3>
           <span class="pc-linha">${tipoTag(p)}${ob ? `<span class="obj-tag" title="${esc(ob.desc)}">${icon('target', 14)}${esc(ob.nome)}</span>` : '<span class="obj-tag vazio">Sem objetivo</span>'}</span>
           ${p.cliente ? `<span class="pc-cliente">${icon('users', 13)}${esc(p.cliente)}</span>` : ''}
-          <span class="pc-redes">${p.redes.length ? p.redes.map(redeDe).filter(Boolean).map(r => `<span class="rede-nome${p.publicadoEm[r.id] ? ' pub' : ''}" style="--rc:${r.cor}">${icon(r.icone, 13)}${esc(nomeRede(r))}${p.publicadoEm[r.id] ? icon('check', 12) : ''}</span>`).join('') : '<span class="dim">Nenhuma rede escolhida</span>'}</span>
+          <span class="pc-redes">${p.redes.length ? p.redes.map(redeDe).filter(Boolean).map(r => `<span class="rede-nome${p.publicadoEm[r.id] ? ' pub' : pendenteEm(p, r.id) ? ' pend' : ''}" style="--rc:${r.cor}"${pendenteEm(p, r.id) ? ' title="Pendente: ainda não saiu nesta rede"' : ''}>${icon(r.icone, 13)}${esc(nomeRede(r))}${p.publicadoEm[r.id] ? icon('check', 12) : pendenteEm(p, r.id) ? icon('clock', 12) : ''}</span>`).join('') : '<span class="dim">Nenhuma rede escolhida</span>'}</span>
           <span class="pc-rodape">
             <span title="Mídias">${icon('image', 14)}${totalMidias(p)}</span>
             <span title="Comentários">${icon('chat', 14)}${p.comentarios.length}</span>
@@ -429,7 +434,7 @@
       <section class="panel mapa">
         <div class="panel-head">
           <div><h3>Onde cada post vai sair</h3><p class="sub">Clique no quadro para marcar: planejado, depois publicado. Mais um clique tira a rede.</p></div>
-          <div class="mapa-legenda"><span><i class="m-plan"></i>Planejado</span><span><i class="m-pub"></i>Publicado</span></div>
+          <div class="mapa-legenda"><span><i class="m-plan"></i>Planejado</span><span><i class="m-pend"></i>Pendente</span><span><i class="m-pub"></i>Publicado</span></div>
         </div>
         <div class="mapa-rolar">
           <table class="mapa-tab" style="--cols:${colunas.length}">
@@ -437,9 +442,9 @@
             <tbody>${posts.map(p => `<tr>
               <th class="mapa-post"><a href="#/post/${p.id}"><b>${esc(p.titulo)}</b><small>${p.hora || 'Sem horário'} · ${esc(tipoDe(p.tipo).nome)}</small></a></th>
               ${colunas.map(r => {
-                const est = p.publicadoEm[r.id] ? 'pub' : p.redes.includes(r.id) ? 'plan' : 'vazio';
-                const txt = est === 'pub' ? 'Publicado' : est === 'plan' ? 'Planejado' : 'Não vai sair aqui';
-                return `<td><button class="mapa-cel ${est}" style="--rc:${r.cor}" data-act="mapa" data-id="${p.id}" data-rede="${r.id}" title="${esc(r.nome)}: ${txt}" aria-label="${esc(p.titulo)} no ${esc(r.nome)}: ${txt}">${est === 'pub' ? icon('check', 15) : est === 'plan' ? '<i></i>' : ''}</button></td>`;
+                const est = p.publicadoEm[r.id] ? 'pub' : pendenteEm(p, r.id) ? 'pend' : p.redes.includes(r.id) ? 'plan' : 'vazio';
+                const txt = est === 'pub' ? 'Publicado' : est === 'pend' ? 'Pendente' : est === 'plan' ? 'Planejado' : 'Não vai sair aqui';
+                return `<td><button class="mapa-cel ${est}" style="--rc:${r.cor}" data-act="mapa" data-id="${p.id}" data-rede="${r.id}" title="${esc(r.nome)}: ${txt}" aria-label="${esc(p.titulo)} no ${esc(r.nome)}: ${txt}">${est === 'pub' ? icon('check', 15) : est === 'pend' ? icon('clock', 15) : est === 'plan' ? '<i></i>' : ''}</button></td>`;
               }).join('')}
             </tr>`).join('')}</tbody>
             <tfoot><tr><th class="mapa-post">No dia</th>${colunas.map(r => {
@@ -606,7 +611,7 @@
               <a class="mini-link" href="#/ajustes">Mostrar outras redes</a>
             </div>
             ${p.redes.length ? `<div class="field bloco"><span>Já saiu em</span><div class="pub-lista">${p.redes.map(redeDe).filter(Boolean).map(r => `
-              <label class="pub-linha" style="--rc:${r.cor}">${icon(r.icone, 15)}<span>${esc(r.nome)}</span>${p.publicadoEm[r.id] ? `<small>${quando(p.publicadoEm[r.id].length > 16 ? p.publicadoEm[r.id] : p.publicadoEm[r.id] + ':00')}</small>` : ''}<input type="checkbox" data-act="publicado" data-v="${r.id}"${p.publicadoEm[r.id] ? ' checked' : ''}><i class="chave"></i></label>`).join('')}</div></div>` : ''}
+              <label class="pub-linha" style="--rc:${r.cor}">${icon(r.icone, 15)}<span>${esc(r.nome)}</span>${p.publicadoEm[r.id] ? `<small>${quando(p.publicadoEm[r.id].length > 16 ? p.publicadoEm[r.id] : p.publicadoEm[r.id] + ':00')}</small>` : pendenteEm(p, r.id) ? `<small class="pend">${icon('clock', 13)}Pendente</small>` : ''}<input type="checkbox" data-act="publicado" data-v="${r.id}"${p.publicadoEm[r.id] ? ' checked' : ''}><i class="chave"></i></label>`).join('')}</div></div>` : ''}
             <label class="field bloco"><span>Objetivo</span>
               <select data-campo="objetivo"><option value="">Escolha o objetivo</option>${OBJETIVOS.map(o => `<option value="${o.id}"${o.id === p.objetivo ? ' selected' : ''}>${esc(o.nome)}</option>`).join('')}</select>
               <small class="ajuda" id="obj-desc">${ob ? esc(ob.desc) : 'Para que serve este post'}</small>
@@ -759,7 +764,7 @@
             <div class="panel-head"><h3>Publicação</h3></div>
             <dl class="ficha-ver">
               <div><dt>Data</dt><dd>${dataLonga(p.data)}${p.hora ? ` às ${p.hora}` : ''}</dd></div>
-              <div><dt>Redes</dt><dd>${redes.length ? `<span class="pub-lista">${redes.map(r => `<span class="pub-linha" style="--rc:${r.cor}">${icon(r.icone, 15)}<span>${esc(r.nome)}</span>${p.publicadoEm[r.id] ? `<small>Publicado</small>` : '<small>Planejado</small>'}</span>`).join('')}</span>` : 'Ainda não definidas'}</dd></div>
+              <div><dt>Redes</dt><dd>${redes.length ? `<span class="pub-lista">${redes.map(r => `<span class="pub-linha" style="--rc:${r.cor}">${icon(r.icone, 15)}<span>${esc(r.nome)}</span>${p.publicadoEm[r.id] ? `<small>Publicado</small>` : pendenteEm(p, r.id) ? `<small class="pend">${icon('clock', 13)}Pendente</small>` : '<small>Planejado</small>'}</span>`).join('')}</span>` : 'Ainda não definidas'}</dd></div>
               ${ob ? `<div><dt>Objetivo</dt><dd>${esc(ob.nome)}<small>${esc(ob.desc)}</small></dd></div>` : ''}
               ${!CLIENTE && p.cliente ? `<div><dt>Cliente</dt><dd>${esc(p.cliente)}</dd></div>` : ''}
             </dl>
@@ -1263,7 +1268,7 @@
       }
       case 'status': if (p) {
         const v = el.dataset.v;
-        if (v === p.status && p.etapaManual) break;
+        if (v === p.status && (p.etapaManual || !ETAPAS_AUTO.includes(v))) break;
         if (v === 'publicado') p.redes.forEach(x => { if (!p.publicadoEm[x]) p.publicadoEm[x] = new Date().toISOString(); });
         else p.publicadoEm = {};
         // voltar para antes de Aprovado: a aprovação antiga deixa de valer; ir para Em aprovação conta como reenvio
