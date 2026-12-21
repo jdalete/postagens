@@ -489,12 +489,13 @@
 
   // Grade de mídias da ficha. Quem só vê não tem o botão de remover.
   function midiaGrade(p, editar) {
-    return p.midias.length ? `<div class="midia-grade">${p.midias.map(m => `
+    return p.midias.length ? `<div class="midia-grade${editar && p.midias.length > 1 ? ' ordenavel' : ''}">${p.midias.map((m, i) => `
               <figure class="midia${m.grande ? ' so-aqui' : ''}" data-mid="${m.id}"${m.grande ? ' title="Passa de 50 MB: fica só no computador onde foi anexado"' : ''}>
                 <button class="midia-ver" data-act="ver-midia" data-mid="${m.id}" title="Abrir ${esc(m.nome)}">
-                  ${m.tipo === 'arquivo' ? `<span class="midia-arq">${icon('file', 28)}</span>` : '<img alt="" loading="lazy">'}
+                  ${m.tipo === 'arquivo' ? `<span class="midia-arq">${icon('file', 28)}</span>` : '<img alt="" loading="lazy" draggable="false">'}
                   ${m.tipo === 'video' ? `<span class="midia-play">${icon('play', 18)}</span>` : ''}
                 </button>
+                ${editar && p.midias.length > 1 ? `<span class="midia-ordem">${i + 1}</span>` : ''}
                 <figcaption><span title="${esc(m.nome)}">${esc(m.nome)}</span><small>${m.tipo === 'imagem' && m.w ? `${m.w}×${m.h} · ` : ''}${m.tipo === 'video' && m.duracao ? `${Math.round(m.duracao)}s · ` : ''}${tamanho(m.tamanho)}</small></figcaption>
                 <span class="midia-acoes">
                   <button class="icon-btn sm" data-act="baixar-midia" data-mid="${m.id}" title="Baixar" aria-label="Baixar ${esc(m.nome)}">${icon('download', 15)}</button>
@@ -592,7 +593,7 @@
 
           <section class="panel">
             <div class="panel-head">
-              <div><h3>Mídia</h3><p class="sub">${totalMidias(p) ? plural(totalMidias(p), 'item anexado', 'itens anexados') : 'Imagens, vídeos ou outros arquivos do post.'}</p></div>
+              <div><h3>Mídia</h3><p class="sub">${totalMidias(p) ? plural(totalMidias(p), 'item anexado', 'itens anexados') + (p.midias.length > 1 ? '. Arraste para mudar a ordem.' : '') : 'Imagens, vídeos ou outros arquivos do post.'}</p></div>
               <div class="panel-acoes"><button class="btn sm" data-act="novo-link" title="Para arquivos pesados: cole o link do Google Drive">${icon('link', 15)}Link do Drive</button><label class="btn sm">${icon('paperclip', 15)}Anexar<input type="file" multiple hidden data-act="anexar"></label></div>
             </div>
             <label class="soltar" id="soltar">
@@ -852,6 +853,100 @@
     ['dragleave', 'drop'].forEach(ev => zona.addEventListener(ev, e => { e.preventDefault(); zona.classList.remove('sobre'); }));
     zona.addEventListener('drop', e => anexar(id, e.dataTransfer.files));
   }
+  /* Arrastar as mídias da ficha para mudar a ordem (a mesma do carrossel).
+     Mouse: clica e arrasta. Dedo: segura um instante e arrasta, para não atrapalhar a rolagem.
+     Durante o arraste os cartões só deslizam na tela; a ordem muda no post ao soltar. Esc cancela. */
+  let arrasto = null, engolirClique = false;
+  function comecarArrasto() {
+    const a = arrasto, r = a.fig.getBoundingClientRect();
+    clearTimeout(a.espera);
+    a.ativo = true;
+    a.figs = [...a.grade.children];
+    a.de = a.para = a.figs.indexOf(a.fig);
+    a.vagas = a.figs.map(f => { const b = f.getBoundingClientRect(); return { x: b.left + scrollX, y: b.top + scrollY, w: b.width, h: b.height }; });
+    a.dx = a.x0 - r.left; a.dy = a.y0 - r.top; // o ponto do cartão que foi pego
+    a.copia = a.fig.cloneNode(true);
+    a.copia.classList.add('midia-voando');
+    a.copia.setAttribute('aria-hidden', 'true');
+    a.copia.style.width = r.width + 'px'; a.copia.style.height = r.height + 'px';
+    document.body.appendChild(a.copia);
+    a.grade.classList.add('ordenando'); a.fig.classList.add('lugar');
+    document.documentElement.classList.add('movendo-midia');
+    if (a.toque && navigator.vibrate) navigator.vibrate(12);
+    const rolar = () => {
+      if (arrasto !== a) return;
+      const borda = 90, v = a.y < borda ? a.y - borda : a.y > innerHeight - borda ? a.y - (innerHeight - borda) : 0;
+      if (v) { scrollBy(0, Math.max(-14, Math.min(14, v / 5))); moverArrasto(); }
+      a.quadro = requestAnimationFrame(rolar);
+    };
+    a.quadro = requestAnimationFrame(rolar);
+    moverArrasto();
+  }
+  function moverArrasto() {
+    const a = arrasto;
+    a.copia.style.transform = `translate(${a.x - a.dx}px, ${a.y - a.dy}px) scale(1.03)`;
+    // a vaga mais perto do centro do cartão que está na mão
+    const cx = a.x - a.dx + a.vagas[a.de].w / 2 + scrollX, cy = a.y - a.dy + a.vagas[a.de].h / 2 + scrollY;
+    let para = a.para, menor = Infinity;
+    a.vagas.forEach((v, i) => { const d = Math.hypot(v.x + v.w / 2 - cx, v.y + v.h / 2 - cy); if (d < menor) { menor = d; para = i; } });
+    if (para === a.para) return;
+    a.para = para;
+    a.figs.forEach((f, i) => {
+      const j = i === a.de ? para : i > a.de && i <= para ? i - 1 : i < a.de && i >= para ? i + 1 : i;
+      f.style.transform = j === i ? '' : `translate(${a.vagas[j].x - a.vagas[i].x}px, ${a.vagas[j].y - a.vagas[i].y}px)`;
+      f.querySelector('.midia-ordem').textContent = j + 1;
+    });
+    a.copia.querySelector('.midia-ordem').textContent = para + 1;
+  }
+  function soltarArrasto(vale) {
+    const a = arrasto;
+    if (!a) return;
+    arrasto = null;
+    clearTimeout(a.espera);
+    if (!a.ativo) return;
+    cancelAnimationFrame(a.quadro);
+    a.copia.remove();
+    document.documentElement.classList.remove('movendo-midia');
+    a.grade.classList.remove('ordenando'); a.fig.classList.remove('lugar');
+    if (vale) { engolirClique = true; setTimeout(() => { engolirClique = false; }, 60); }
+    const p = porId(a.id), mudou = vale && p && a.para !== a.de;
+    if (mudou) a.grade.insertBefore(a.fig, a.para > a.de ? a.figs[a.para].nextSibling : a.figs[a.para]);
+    [...a.grade.children].forEach((f, i) => { f.style.transform = ''; f.querySelector('.midia-ordem').textContent = i + 1; });
+    if (!mudou) return;
+    const ordem = [...a.grade.children].map(f => f.dataset.mid), pos = m => { const i = ordem.indexOf(m.id); return i < 0 ? ordem.length : i; };
+    p.midias.sort((x, y) => pos(x) - pos(y));
+    tocar(p); salvar();
+    toast('Ordem das mídias atualizada');
+  }
+  viewEl.addEventListener('pointerdown', e => {
+    const grade = e.target.closest('.midia-grade.ordenavel'), fig = grade && e.target.closest('.midia');
+    if (!fig || LEITURA || arrasto || e.button || !e.isPrimary || e.target.closest('.midia-acoes')) return;
+    const toque = e.pointerType === 'touch';
+    arrasto = { id: rota().id, grade, fig, toque, ponteiro: e.pointerId, x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, ativo: false };
+    if (toque) arrasto.espera = setTimeout(() => { if (arrasto && !arrasto.ativo) comecarArrasto(); }, 260);
+  });
+  document.addEventListener('pointermove', e => {
+    if (!arrasto || e.pointerId !== arrasto.ponteiro) return;
+    arrasto.x = e.clientX; arrasto.y = e.clientY;
+    if (arrasto.ativo) { moverArrasto(); return; }
+    const andou = Math.hypot(e.clientX - arrasto.x0, e.clientY - arrasto.y0);
+    if (arrasto.toque) { if (andou > 10) soltarArrasto(false); }  // era rolagem
+    else if (andou > 6) comecarArrasto();
+  });
+  document.addEventListener('pointerup', e => {
+    if (!arrasto || e.pointerId !== arrasto.ponteiro) return;
+    if (arrasto.ativo) { arrasto.x = e.clientX; arrasto.y = e.clientY; moverArrasto(); } // soltou rápido: vale onde o mouse está agora
+    soltarArrasto(true);
+  });
+  document.addEventListener('pointercancel', e => { if (arrasto && e.pointerId === arrasto.ponteiro) soltarArrasto(false); });
+  window.addEventListener('blur', () => soltarArrasto(false));
+  window.addEventListener('hashchange', () => soltarArrasto(false));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && arrasto && arrasto.ativo) { e.stopPropagation(); soltarArrasto(false); engolirClique = true; setTimeout(() => { engolirClique = false; }, 1500); } }, true);
+  viewEl.addEventListener('touchmove', e => { if (arrasto && arrasto.ativo && e.cancelable) e.preventDefault(); }, { passive: false });
+  viewEl.addEventListener('contextmenu', e => { if (arrasto && arrasto.toque) e.preventDefault(); });
+  // o clique que vem logo depois de soltar não abre a mídia
+  viewEl.addEventListener('click', e => { if (engolirClique && e.target.closest('.midia-grade')) { engolirClique = false; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+
   async function anexar(id, arquivos) {
     const p = porId(id);
     if (!p || !arquivos || !arquivos.length) return;
@@ -1639,7 +1734,7 @@
         render();
       },
       // Alguém digitando ou com uma janela aberta: a busca espera, para não trocar os dados no meio.
-      ocupado: () => !!modalRoot.innerHTML.trim() || (viewEl.contains(document.activeElement) && (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || document.activeElement.isContentEditable)),
+      ocupado: () => !!arrasto || !!modalRoot.innerHTML.trim() || (viewEl.contains(document.activeElement) && (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || document.activeElement.isContentEditable)),
       aviso: msg => toast(msg, 'alert'),
       semAcesso: () => telaAcesso(),
       sincronizou: () => {},
